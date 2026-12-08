@@ -1,3 +1,7 @@
+use warp_core::channel::ChannelState;
+use warp_core::send_telemetry_from_ctx;
+use warp_core::ui::appearance::Appearance;
+use warp_features::FeatureFlag;
 use warpui::elements::{
     Align, ClippedScrollStateHandle, ClippedScrollable, Container, Element, Empty, Fill, Flex,
     Hoverable, Icon, MainAxisSize, MouseStateHandle, ParentElement, Shrinkable,
@@ -20,12 +24,8 @@ use super::{
     ChangelogSectionView, ContentSectionData, ContentSectionView, FeatureSection,
     FeatureSectionData, FeatureSectionView, Section, TipsCompleted,
 };
-use crate::appearance::Appearance;
 use crate::changelog_model::ChangelogModel;
-use crate::channel::ChannelState;
-use crate::features::FeatureFlag;
 use crate::resource_center::skip_tips_and_write_to_user_defaults;
-use crate::send_telemetry_from_ctx;
 use crate::server::telemetry::TelemetryEvent;
 use crate::settings::Settings;
 use crate::workspace::WorkspaceAction;

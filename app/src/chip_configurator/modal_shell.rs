@@ -18,7 +18,7 @@ use warpui::ui_components::components::{Coords, UiComponent, UiComponentStyles};
 use warpui::{Action, Element};
 
 use super::{ChipConfigurator, ChipConfiguratorAction};
-use crate::{Appearance, i18n};
+use {crate::i18n, warp_core::ui::appearance::Appearance};
 
 const MODAL_WIDTH: f32 = 700.;
 const BORDER_WIDTH: f32 = 1.;

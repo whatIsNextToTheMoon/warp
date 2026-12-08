@@ -4,8 +4,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
+use ai_types::AmbientAgentTaskId;
 use anyhow::{Context, Result, anyhow};
 use async_trait::async_trait;
+use cloud_object_models::{HarnessModelConfig, JSONMCPServer, JSONTransportType};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -13,10 +15,11 @@ use shell_words::quote as shell_quote;
 use tempfile::NamedTempFile;
 use uuid::Uuid;
 use warp_cli::agent::Harness;
-use warp_core::features::FeatureFlag;
 use warp_core::safe_info;
 use warp_errors::report_error;
+use warp_features::FeatureFlag;
 use warp_managed_secrets::ManagedSecretValue;
+use warp_terminal::model::BlockId;
 use warpui::{ModelHandle, ModelSpawner, SingletonEntity};
 
 use super::super::terminal::{CommandHandle, TerminalDriver};
@@ -41,14 +44,10 @@ use super::{
 use crate::ai::agent::BaseUserQuery;
 use crate::ai::agent::api::ServerConversationToken;
 use crate::ai::agent_sdk::setup_observability::{SetupClientEventReporter, SetupStep};
-use crate::ai::ambient_agents::AmbientAgentTaskId;
-use crate::ai::ambient_agents::task::HarnessModelConfig;
-use crate::ai::mcp::{JSONMCPServer, JSONTransportType};
 use crate::server::server_api::ServerApi;
 use crate::server::server_api::harness_support::HarnessSupportClient;
 use crate::terminal::CLIAgent;
 use crate::terminal::cli_agent_sessions::CLIAgentSessionsModel;
-use crate::terminal::model::block::BlockId;
 
 pub(crate) struct CodexHarness;
 
@@ -845,6 +844,7 @@ fn prepare_codex_config_toml(
         set_codex_openai_base_url(&mut doc, url);
     }
     set_codex_check_for_update_on_startup(&mut doc, false);
+    disable_codex_native_orchestration(&mut doc);
     set_codex_model(&mut doc, third_party_harness_model_config);
     set_codex_model_reasoning_effort(&mut doc, third_party_harness_model_config);
 
@@ -887,6 +887,12 @@ fn set_codex_openai_base_url(doc: &mut toml_edit::DocumentMut, base_url: &str) {
 
 fn set_codex_check_for_update_on_startup(doc: &mut toml_edit::DocumentMut, enabled: bool) {
     doc[CODEX_CHECK_FOR_UPDATE_ON_STARTUP_KEY] = toml_edit::value(enabled);
+}
+
+fn disable_codex_native_orchestration(doc: &mut toml_edit::DocumentMut) {
+    // Native children bypass Oz's task tracking. V2 can override agents.enabled, so disable both.
+    doc["agents"]["enabled"] = toml_edit::value(false);
+    doc["features"]["multi_agent_v2"] = toml_edit::value(false);
 }
 
 fn set_codex_model_reasoning_effort(

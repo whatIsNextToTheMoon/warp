@@ -1,18 +1,17 @@
-use crate::onboarding::{ProjectOnboardingSettings, SelectedSettings};
-use crate::pane_group::{NewTerminalOptions, PanesLayout};
-use crate::settings::AISettings;
-use crate::terminal;
-use crate::terminal::view::{
-    AgentOnboardingVersion, OnboardingIntention, OnboardingVersion, TerminalAction,
-};
-use crate::workspace::{OneTimeModalModel, Workspace};
-use crate::FeatureFlag;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+
 use warp_core::execution_mode::AppExecutionMode;
 use warp_errors::report_error;
 use warpui::{SingletonEntity as _, ViewContext};
+
+use crate::onboarding::{OnboardingIntention, ProjectOnboardingSettings, SelectedSettings};
+use crate::pane_group::{NewTerminalOptions, PanesLayout};
+use crate::settings::AISettings;
+use crate::terminal::view::{AgentOnboardingVersion, OnboardingVersion, TerminalAction};
+use crate::workspace::{OneTimeModalModel, Workspace};
+use crate::{FeatureFlag, terminal};
 
 /// Configuration for starting the agent onboarding tutorial.
 #[derive(Debug, Clone)]

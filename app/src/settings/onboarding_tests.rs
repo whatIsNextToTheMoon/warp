@@ -1,24 +1,24 @@
-use crate::onboarding::slides::{
-    AgentAutonomy, AgentDevelopmentSettings, ProjectOnboardingSettings,
-};
-use crate::onboarding::{SelectedSettings, SessionDefault};
-use ai::LLMId;
+use ai::llm_id::LLMId;
 use chrono::{DateTime, Utc};
+use cloud_object_models::{
+    AIExecutionProfile, ActionPermission, CloudAIExecutionProfileModel, ServerAIExecutionProfile,
+};
+use cloud_objects::cloud_object::{Revision, ServerMetadata, ServerPermissions};
+use cloud_objects::ids::{ServerId, SyncId};
+use warp_server_auth::auth_state::AuthStateProvider;
 use warpui::{App, SingletonEntity};
 
 use super::apply_onboarding_settings;
 use crate::LaunchMode;
 use crate::ai::execution_profiles::profiles::AIExecutionProfilesModel;
-use crate::ai::execution_profiles::{
-    AIExecutionProfile, ActionPermission, CloudAIExecutionProfileModel,
-};
 use crate::ai::mcp::TemplatableMCPServerManager;
-use crate::auth::AuthStateProvider;
 use crate::cloud_object::model::persistence::{CloudModel, CloudModelEvent};
-use crate::cloud_object::{Revision, ServerAIExecutionProfile, ServerMetadata, ServerPermissions};
 use crate::network::NetworkStatus;
+use crate::onboarding::slides::{
+    AgentAutonomy, AgentDevelopmentSettings, ProjectOnboardingSettings,
+};
+use crate::onboarding::{SelectedSettings, SessionDefault};
 use crate::server::cloud_objects::update_manager::UpdateManager;
-use crate::server::ids::{ServerId, SyncId};
 use crate::server::sync_queue::SyncQueue;
 use crate::settings::{AISettings, PrivacySettings};
 use crate::test_util::settings::initialize_settings_for_tests;

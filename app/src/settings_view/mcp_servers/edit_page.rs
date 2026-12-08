@@ -3,11 +3,16 @@ use std::path::Path;
 #[cfg(feature = "local_fs")]
 use std::sync::Arc;
 
+use cloud_object_models::{
+    CloudTemplatableMCPServer, MCPServer, TemplatableMCPServer, TransportType,
+};
 use pathfinder_geometry::vector::vec2f;
+use secret_redaction::find_secrets_in_text;
 use settings::Setting as _;
 use uuid::Uuid;
 use warp_core::send_telemetry_from_ctx;
 use warp_core::ui::appearance::Appearance;
+use warp_core::ui::icons::Icon;
 use warp_core::ui::theme::color::internal_colors;
 use warp_editor::content::buffer::InitialBufferState;
 use warp_editor::render::element::VerticalExpansionBehavior;
@@ -25,13 +30,8 @@ use warpui::{
 };
 
 use crate::GlobalResourceHandlesProvider;
-use crate::ai::blocklist::secret_redaction::find_secrets_in_text;
 use crate::ai::mcp::parsing::{ParsedTemplatableMCPServerResult, prettify_json, resolve_json};
-use crate::ai::mcp::templatable::CloudTemplatableMCPServer;
-use crate::ai::mcp::{
-    MCPServer, TemplatableMCPServer, TemplatableMCPServerInstallation, TemplatableMCPServerManager,
-    TransportType,
-};
+use crate::ai::mcp::{TemplatableMCPServerInstallation, TemplatableMCPServerManager};
 use crate::banner::{Banner, BannerTextContent};
 use crate::cloud_object::{CloudObject, Space};
 use crate::code::editor::view::{CodeEditorRenderOptions, CodeEditorView};
@@ -49,7 +49,6 @@ use crate::settings_view::mcp_servers::destructive_mcp_confirmation_dialog::{
 use crate::settings_view::mcp_servers::{ServerCardItemId, style};
 use crate::terminal::safe_mode_settings::SafeModeSettings;
 use crate::ui_components::buttons::icon_button;
-use crate::ui_components::icons::Icon;
 use crate::view_components::DismissibleToast;
 use crate::view_components::action_button::{
     ActionButton, DangerNakedTheme, DangerSecondaryTheme, PrimaryTheme,

@@ -6,31 +6,36 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use ::ai::api_keys::CustomEndpointDefinitions;
-pub use cloud_object_models::{
+use ai::api_keys::{ApiKeyManager, CustomEndpointDefinitions};
+use cfg_if::cfg_if;
+use chrono::{DateTime, Utc};
+use cloud_object_models::{
     AgentModeCommandExecutionPredicate, DEFAULT_COMMAND_EXECUTION_ALLOWLIST,
     DEFAULT_COMMAND_EXECUTION_DENYLIST,
 };
 use indexmap::IndexMap;
+use lazy_static::lazy_static;
+use regex::Regex;
+use serde::de::Deserializer;
+use serde::{Deserialize, Serialize};
+use settings::{
+    RespectUserSyncSetting, Setting, SupportedPlatforms, SyncToCloud, define_settings_group,
+};
+use strum::IntoEnumIterator;
+use strum_macros::EnumIter;
+use warp_core::execution_mode::AppExecutionMode;
 use warp_errors::report_if_error;
-use crate::ai::{execution_profiles::ExecutionProfilesConfig, request_usage_model::RequestLimitInfo};
-use crate::auth::AuthStateProvider;
+use warp_features::FeatureFlag;
+use warp_server_auth::auth_state::AuthStateProvider;
+use warpui::platform::OperatingSystem;
+use warpui::platform::keyboard::KeyCode;
+use warpui::{AppContext, Entity, ModelContext, SingletonEntity, UpdateModel, WeakViewHandle};
+
+use crate::ai::execution_profiles::ExecutionProfilesConfig;
+use crate::ai::request_usage_model::RequestLimitInfo;
 use crate::settings::PrivacySettings;
 use crate::terminal::{CLIAgent, TerminalView};
 use crate::workspaces::user_workspaces::{TeamScope, UserWorkspaces};
-use ai::api_keys::ApiKeyManager;
-use cfg_if::cfg_if;
-use chrono::{DateTime, Utc};
-use lazy_static::lazy_static;
-use regex::Regex;
-use warpui::platform::{OperatingSystem, keyboard::KeyCode};
-use warpui::{AppContext, Entity, ModelContext, SingletonEntity, UpdateModel, WeakViewHandle};
-use settings::{define_settings_group, RespectUserSyncSetting, Setting, SupportedPlatforms, SyncToCloud};
-use warp_core::execution_mode::AppExecutionMode;
-use warp_core::features::FeatureFlag;
-use serde::{de::Deserializer, Deserialize, Serialize};
-use strum::IntoEnumIterator;
-use strum_macros::EnumIter;
 
 pub enum FocusedTerminalInfoEvent {
     TerminalInfoUpdated,
@@ -2068,7 +2073,6 @@ define_settings_group!(AISettings, settings: [
         description: "Whether computer use is enabled for cloud agent conversations.",
     }
 
-
     // Whether file-based MCP servers from third-party AI tools (e.g. Claude, Codex) should
     // be automatically detected and spawned. Warp-native config files (.warp/.mcp.json) are
     // always detected and spawned, regardless of this setting.
@@ -2136,7 +2140,6 @@ define_settings_group!(AISettings, settings: [
         toml_path: "agents.warp_agent.other.show_conversation_history",
         description: "Whether conversation history appears in the tools panel.",
     }
-
 
     // Controls whether agent notifications (mailbox button, toasts, notification items) are shown.
     show_agent_notifications: ShowAgentNotifications {

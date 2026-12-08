@@ -71,6 +71,10 @@ pub fn init() {
             }
         }
 
+        if let Some(translated) = translate_status_message(trimmed) {
+            return Some(Cow::Owned(translated));
+        }
+
         // Best-effort dynamic/pattern translations for common UI strings.
         //
         // These cover places where the UI builds labels via `format!(...)` so exact-match
@@ -205,6 +209,90 @@ pub(crate) fn ui_text(text: &str) -> String {
     warpui::i18n::translate(text)
         .map(|t| t.into_owned())
         .unwrap_or_else(|| text.to_string())
+}
+
+fn translate_status_message(text: &str) -> Option<String> {
+    let map = zh_cn_map();
+    for (template, marker) in [
+        (
+            "Please log in again with `{command}` to continue.",
+            "{command}",
+        ),
+        ("Authentication failed: {detail}", "{detail}"),
+        (
+            "For more information, check Warp logs at {detail}",
+            "{detail}",
+        ),
+        (
+            "could not read deferred checkout marker: {detail}",
+            "{detail}",
+        ),
+        (
+            "could not parse deferred checkout marker: {detail}",
+            "{detail}",
+        ),
+        (
+            "could not locate deferred hook source: {detail}",
+            "{detail}",
+        ),
+        (
+            "failed to activate deferred hook sources: {detail}",
+            "{detail}",
+        ),
+        (
+            "{binding} asked for a follow-up after a turn that was cancelled or failed; a follow-up is sent only after a turn that completed, so it was ignored",
+            "{binding}",
+        ),
+        (
+            "Harness '{harness}' conversation could not be saved. Follow-ups may be unavailable.",
+            "{harness}",
+        ),
+        (
+            "The run was ended because an agent hook stopped its first prompt. {detail}",
+            "{detail}",
+        ),
+        (
+            "The run was ended because a strict deferred hook source could not be loaded after repository checkout: {detail}",
+            "{detail}",
+        ),
+        (
+            "The run was ended because its prompt could not be fetched for a strict source's beforeSubmitPrompt hooks: {detail}",
+            "{detail}",
+        ),
+        ("Screenshot '{detail}' is empty", "{detail}"),
+        ("Failed to upload screenshot '{detail}'", "{detail}"),
+        ("Failed to upload video '{detail}'", "{detail}"),
+    ] {
+        let (prefix, suffix) = template.split_once(marker)?;
+        if let Some(value) = text
+            .strip_prefix(prefix)
+            .and_then(|rest| rest.strip_suffix(suffix))
+        {
+            return map
+                .get(template)
+                .map(|translated| translated.replace(marker, value));
+        }
+    }
+    let save_template = "The '{harness}' agent finished its work successfully, but its conversation could not be saved. Follow-ups may be unavailable. Details: {detail}";
+    if let Some(rest) = text.strip_prefix("The '") {
+        if let Some((harness, detail)) = rest.split_once("' agent finished its work successfully, but its conversation could not be saved. Follow-ups may be unavailable. Details: ") {
+            return map.get(save_template).map(|translated| {
+                let (prefix, suffix) = translated.split_once("{detail}").unwrap();
+                format!("{}{detail}{suffix}", prefix.replace("{harness}", harness))
+            });
+        }
+    }
+    let confirmation = "An agent hook asked for confirmation before launching this child agent, which is not available for child agents, so it was not launched.";
+    if let Some(reason) = text
+        .strip_prefix(confirmation)
+        .and_then(|rest| rest.strip_prefix(" ("))
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        return map
+            .get(confirmation)
+            .map(|translated| format!("{translated}（{reason}）"));
+    }
+    None
 }
 
 fn normalize_whitespace(s: &str) -> String {
@@ -543,3 +631,7 @@ fn load_leaked_string_map(json: &str) -> HashMap<&'static str, &'static str> {
 fn leak_str(s: String) -> &'static str {
     Box::leak(s.into_boxed_str())
 }
+
+#[cfg(test)]
+#[path = "mod_tests.rs"]
+mod tests;

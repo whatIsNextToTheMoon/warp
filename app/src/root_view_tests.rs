@@ -1,8 +1,8 @@
 use warp_core::user_preferences::GetUserPreferences as _;
+use warp_server_auth::auth_state::AuthStateProvider;
 use warpui::{App, SingletonEntity};
 
 use super::{HAS_COMPLETED_ONBOARDING_KEY, RootView, has_completed_local_onboarding};
-use crate::auth::AuthStateProvider;
 use crate::auth::auth_manager::AuthManager;
 use crate::server::server_api::ServerApiProvider;
 

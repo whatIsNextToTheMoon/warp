@@ -1,78 +1,13 @@
-use crate::ai::agent::api::ServerConversationToken;
-use crate::ai::blocklist::SerializedBlockListItem;
-use crate::appearance::Appearance;
-use crate::auth::auth_manager::{AuthManager, AuthManagerEvent};
-use crate::auth::auth_override_warning_modal::AuthOverrideWarningModalVariant;
-use crate::auth::auth_state::AuthState;
-use crate::auth::auth_view_modal::AuthRedirectPayload;
-use crate::auth::needs_sso_link_view::NeedsSsoLinkView;
-use crate::auth::paste_auth_token_modal::{PasteAuthTokenModalEvent, PasteAuthTokenModalView};
-use crate::auth::{AuthStateProvider, LoginFailureReason};
-use crate::autoupdate::{AutoupdateState, AutoupdateStateEvent};
-use crate::cloud_object::model::persistence::CloudModel;
-use crate::cloud_object::{GenericStringObjectFormat, JsonObjectType, ObjectType};
-use crate::drive::export::ExportManager;
-use crate::drive::items::WarpDriveItemId;
-use crate::drive::{CloudObjectTypeAndId, OpenWarpDriveObjectArgs, OpenWarpDriveObjectSettings};
-use crate::experiments::{BlockOnboarding, Experiment};
-use crate::interval_timer::IntervalTimer;
-use crate::launch_configs::launch_config;
-use crate::linear::LinearIssueWork;
-use crate::notebooks::manager::NotebookSource;
-use crate::onboarding::OnboardingIntention;
-use crate::settings::AISettings;
-use crate::settings::cloud_preferences_syncer::{
-    CloudPreferencesSyncer, CloudPreferencesSyncerEvent,
-};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::SyncSender;
 
-use crate::persistence::ModelEvent;
-use crate::server::cloud_objects::update_manager::UpdateManager;
-use crate::server::ids::{ServerId, SyncId};
-use crate::server::server_api::ServerApiProvider;
-use crate::server::server_api::auth::UserAuthenticationError;
-use crate::server::telemetry::LaunchConfigUiLocation;
-use crate::settings::QuakeModeSettings;
-use crate::settings_view::OpenTeamsSettingsModalArgs;
-use crate::settings_view::SettingsSection;
-use crate::settings_view::custom_inference_modal::CustomEndpointModal;
-use crate::settings_view::flags;
-use crate::settings_view::mcp_servers_page::MCPServersSettingsPage;
-use crate::terminal::available_shells::AvailableShell;
-use crate::terminal::general_settings::GeneralSettings;
-use crate::terminal::keys_settings::KeysSettings;
-use crate::terminal::shell::ShellType;
-use crate::terminal::view::{TerminalAction, cell_size_and_padding};
-use crate::themes::theme::{AnsiColorIdentifier, Blend, Fill};
-use crate::uri::{OpenMCPSettingsArgs, OpenSettingsArgs};
-use crate::util::bindings::{self, is_binding_pty_compliant};
-use crate::util::traffic_lights::{TrafficLightData, TrafficLightMouseStates, traffic_light_data};
-use crate::view_components::DismissibleToast;
-use crate::window_settings::WindowSettings;
-use crate::workspace::OneTimeModalModel;
-use crate::workspace::WorkspaceAction;
-use crate::workspaces::team_tester::TeamTesterStatus;
-use crate::workspaces::user_workspaces::{UserWorkspaces, UserWorkspacesEvent};
-use crate::{ChannelState, features::FeatureFlag};
-use crate::{
-    GlobalResourceHandles, GlobalResourceHandlesProvider, safe_error, send_telemetry_from_app_ctx,
-};
-use crate::{
-    UpdateQuakeModeEventArg,
-    app_state::{AppState, PaneUuid, WindowSnapshot},
-    autoupdate::{RequestType, UpdateReady},
-    changelog_model::ChangelogRequestType,
-    pane_group::{NewTerminalOptions, PanesLayout},
-    send_telemetry_from_ctx,
-    server::{server_api::ServerTime, telemetry::TelemetryEvent},
-};
-use crate::{
-    auth::auth_override_warning_modal::{AuthOverrideWarningModal, AuthOverrideWarningModalEvent},
-    auth::auth_view_modal::{AuthView, AuthViewVariant},
-    server::server_api::ServerApi,
-    workspace::{PaneViewLocator, Workspace, WorkspaceRegistry, view::OnboardingTutorial},
-};
 use anyhow::Result;
 use cfg_if::cfg_if;
+use cloud_objects::cloud_object::{GenericStringObjectFormat, JsonObjectType, ObjectType};
+use cloud_objects::drive::CloudObjectTypeAndId;
+use cloud_objects::ids::{ServerId, SyncId};
 use itertools::Itertools;
 use lazy_static::lazy_static;
 use parking_lot::Mutex;
@@ -81,31 +16,87 @@ use pathfinder_geometry::vector::{Vector2F, vec2f};
 use serde::{Deserialize, Serialize};
 use session_sharing_protocol::common::SessionId;
 use settings::Setting as _;
-use std::path::Path;
-use std::sync::Arc;
-use std::sync::mpsc::SyncSender;
-use std::{collections::HashMap, path::PathBuf};
 use url::Url;
+use warp_core::channel::ChannelState;
 use warp_core::context_flag::ContextFlag;
+use warp_core::interval_timer::IntervalTimer;
+use warp_core::ui::appearance::Appearance;
+use warp_core::ui::color::blend::Blend;
+use warp_core::ui::theme::{AnsiColorIdentifier, Fill};
 use warp_core::user_preferences::GetUserPreferences as _;
+use warp_core::{safe_error, send_telemetry_from_app_ctx, send_telemetry_from_ctx};
 use warp_errors::{report_error, report_if_error};
-use warpui::keymap::{EditableBinding, FixedBinding};
-use warpui::windowing::WindowManager;
-
+use warp_features::FeatureFlag;
+use warp_server_auth::auth_state::{AuthState, AuthStateProvider};
+use warp_server_client::auth::UserAuthenticationError;
+use warp_terminal::shell::ShellType;
 use warpui::elements::{
     Border, ChildAnchor, OffsetPositioning, ParentAnchor, ParentElement, ParentOffsetBounds, Stack,
 };
+use warpui::keymap::{EditableBinding, FixedBinding};
+use warpui::platform::{WindowBounds, WindowStyle};
+use warpui::presenter::ChildView;
 use warpui::rendering::OnGPUDeviceSelected;
-use warpui::{AddWindowOptions, DisplayId, EntityId, SingletonEntity, id};
+use warpui::windowing::WindowManager;
 use warpui::{
-    AppContext, Element, Entity, TypedActionView, View, ViewContext, ViewHandle, WindowId,
-    platform::{WindowBounds, WindowStyle},
-    presenter::ChildView,
+    AddWindowOptions, AppContext, DisplayId, Element, Entity, EntityId, FocusContext,
+    NextNewWindowsHasThisWindowsBoundsUponClose, SingletonEntity, TypedActionView, View,
+    ViewContext, ViewHandle, WindowId, id,
 };
-use warpui::{FocusContext, NextNewWindowsHasThisWindowsBoundsUponClose};
 
+use crate::ai::agent::api::ServerConversationToken;
+use crate::ai::blocklist::SerializedBlockListItem;
+use crate::app_state::{AppState, PaneUuid, WindowSnapshot};
+use crate::auth::LoginFailureReason;
+use crate::auth::auth_manager::{AuthManager, AuthManagerEvent};
+use crate::auth::auth_override_warning_modal::{
+    AuthOverrideWarningModal, AuthOverrideWarningModalEvent, AuthOverrideWarningModalVariant,
+};
+use crate::auth::auth_view_modal::{AuthRedirectPayload, AuthView, AuthViewVariant};
+use crate::auth::needs_sso_link_view::NeedsSsoLinkView;
+use crate::auth::paste_auth_token_modal::{PasteAuthTokenModalEvent, PasteAuthTokenModalView};
 #[cfg(target_family = "wasm")]
 use crate::auth::web_handoff::{WebHandoffEvent, WebHandoffView};
+use crate::autoupdate::{AutoupdateState, AutoupdateStateEvent, RequestType, UpdateReady};
+use crate::changelog_model::ChangelogRequestType;
+use crate::cloud_object::model::persistence::CloudModel;
+use crate::drive::export::ExportManager;
+use crate::drive::items::WarpDriveItemId;
+use crate::drive::{OpenWarpDriveObjectArgs, OpenWarpDriveObjectSettings};
+use crate::experiments::{BlockOnboarding, Experiment};
+use crate::launch_configs::launch_config;
+use crate::linear::LinearIssueWork;
+use crate::notebooks::manager::NotebookSource;
+use crate::onboarding::OnboardingIntention;
+use crate::pane_group::{NewTerminalOptions, PanesLayout};
+use crate::persistence::ModelEvent;
+use crate::server::cloud_objects::update_manager::UpdateManager;
+use crate::server::server_api::{ServerApi, ServerApiProvider, ServerTime};
+use crate::server::telemetry::{LaunchConfigUiLocation, TelemetryEvent};
+use crate::settings::cloud_preferences_syncer::{
+    CloudPreferencesSyncer, CloudPreferencesSyncerEvent,
+};
+use crate::settings::{AISettings, QuakeModeSettings};
+use crate::settings_view::custom_inference_modal::CustomEndpointModal;
+use crate::settings_view::mcp_servers_page::MCPServersSettingsPage;
+use crate::settings_view::{OpenTeamsSettingsModalArgs, SettingsSection, flags};
+use crate::terminal::available_shells::AvailableShell;
+use crate::terminal::general_settings::GeneralSettings;
+use crate::terminal::keys_settings::KeysSettings;
+use crate::terminal::view::{TerminalAction, cell_size_and_padding};
+use crate::uri::{OpenMCPSettingsArgs, OpenSettingsArgs};
+use crate::util::bindings;
+use crate::util::bindings::is_binding_pty_compliant;
+use crate::util::traffic_lights::{TrafficLightData, TrafficLightMouseStates, traffic_light_data};
+use crate::view_components::DismissibleToast;
+use crate::window_settings::WindowSettings;
+use crate::workspace::view::OnboardingTutorial;
+use crate::workspace::{
+    OneTimeModalModel, PaneViewLocator, Workspace, WorkspaceAction, WorkspaceRegistry,
+};
+use crate::workspaces::team_tester::TeamTesterStatus;
+use crate::workspaces::user_workspaces::{UserWorkspaces, UserWorkspacesEvent};
+use crate::{GlobalResourceHandles, GlobalResourceHandlesProvider, UpdateQuakeModeEventArg};
 
 const WINDOW_TITLE: &str = "Warp";
 

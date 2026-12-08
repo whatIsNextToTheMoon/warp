@@ -1,4 +1,4 @@
-use ai::LLMId;
+use ai::llm_id::LLMId;
 use warp_core::ui::icons::Icon;
 
 use super::super::SessionDefault;

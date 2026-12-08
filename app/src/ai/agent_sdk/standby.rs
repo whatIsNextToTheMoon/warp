@@ -20,8 +20,8 @@ use futures::{FutureExt as _, Sink, SinkExt as _, StreamExt as _, sink, stream};
 use instant::Instant;
 use warp_cli::agent::{Harness, RunCloudStandbyArgs};
 use warp_cli::skill::SkillSpec;
-use warp_core::features::FeatureFlag;
 use warp_core::{safe_info, safe_warn};
+use warp_features::FeatureFlag;
 use warp_graphql::queries::execution_config::ExecutionConfiguration;
 use warp_graphql::queries::task_restricted_git_credentials::GitHubCredentialMode;
 use warpui::r#async::Timer;
@@ -477,6 +477,8 @@ async fn wait_for_assignment<P>(
                         "Assignment does not match the prepared generation"
                     );
                     anyhow::ensure!(expires_at > (clock.now)(), "Assignment deadline has expired");
+                    let run_id = execution_config.task_id.inner();
+                    log::info!("Pre-warmed sandbox assigned to run {run_id}");
                     held = Some(Assignment {
                         execution_config: *execution_config,
                         runtime_env,

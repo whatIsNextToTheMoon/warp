@@ -11,10 +11,18 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ai::api_keys::{ApiKeyManager, AwsCredentialsRefreshStrategy};
+use ai::llm_id::LLMId;
+use ai_types::{AIConversationId, AmbientAgentTaskId};
 use anyhow::Context;
+use cloud_object_models::{
+    AgentConfigSnapshot, AmbientAgentEnvironment, CloudAmbientAgentEnvironment, HarnessConfig,
+    SourceRepo, Workflow,
+};
+use cloud_objects::ids::{ServerId, SyncId};
 pub use driver::AgentDriver;
 use driver::AgentDriverError;
-use driver::agent_setup::configured_skills::{self, merge_skill_dirs};
+use driver::agent_setup::configured_skills;
+use driver::agent_setup::configured_skills::merge_skill_dirs;
 use driver::git_credentials::restricted::{CredentialStoreGuard, ManagedStoreOwner};
 pub(crate) use driver::harness::{ClaudeHarness, task_env_vars, validate_cli_installed};
 use telemetry::CliTelemetryEvent;
@@ -40,8 +48,8 @@ use warp_cli::share::ShareRequest;
 use warp_cli::skill::SkillSpec;
 use warp_cli::task::{MessageCommand, TaskCommand};
 use warp_cli::{CliCommand, GlobalOptions, OZ_HARNESS_ENV};
-use warp_core::features::FeatureFlag;
 use warp_errors::{report_error, report_if_error};
+use warp_features::FeatureFlag;
 use warp_graphql::object_permissions::OwnerType;
 use warp_graphql::queries::execution_config::ExecutionConfiguration;
 use warp_graphql::queries::task_restricted_git_credentials::GitHubCredentialMode;
@@ -49,6 +57,7 @@ use warp_isolation_platform::IsolationPlatformError;
 #[cfg(not(target_family = "wasm"))]
 use warp_logging::log_file_path;
 use warp_managed_secrets::{ManagedSecretValue, convert_task_secrets};
+use warp_server_auth::auth_state::AuthStateProvider;
 use warp_server_client::iap::{IapManager, IapManagerEvent};
 use warpui::platform::TerminationMode;
 use warpui::{AppContext, Entity, ModelSpawner, SingletonEntity};
@@ -57,7 +66,6 @@ use crate::ai::agent::api::ServerConversationToken;
 use crate::ai::agent::api::convert_conversation::{
     RestorationMode, convert_conversation_data_to_ai_conversation,
 };
-use crate::ai::agent::conversation::AIConversationId;
 use crate::ai::agent_sdk::driver::harness::{HarnessKind, harness_kind};
 use crate::ai::agent_sdk::driver::mcp_startup::harness_takes_computer_use_config;
 use crate::ai::agent_sdk::driver::{AgentDriverOptions, AgentRunPrompt, Task};
@@ -65,31 +73,21 @@ use crate::ai::agent_sdk::mcp_config::build_mcp_servers_from_specs;
 use crate::ai::agent_sdk::setup_observability::{
     OzRunTimelineEvent, SetupClientEventReporter, SetupStep,
 };
-use crate::ai::ambient_agents::AmbientAgentTaskId;
-use crate::ai::ambient_agents::task::{HarnessConfig, TaskAttachment};
+use crate::ai::ambient_agents::task::TaskAttachment;
 use crate::ai::attachment_utils::attachments_download_dir;
 #[cfg(not(target_family = "wasm"))]
 use crate::ai::aws_credentials::{BedrockOidcCredentialsConfig, refresh_aws_credentials_oidc};
-use crate::ai::cloud_environments::{
-    AmbientAgentEnvironment, CloudAmbientAgentEnvironment, SourceRepo,
-};
-use crate::ai::llms::LLMId;
 use crate::ai::skills::ResolvedSkill;
-use crate::auth::AuthStateProvider;
 use crate::auth::auth_manager::{AuthManager, AuthManagerEvent};
 use crate::cloud_object::CloudObjectLookup as _;
 use crate::cloud_object::model::persistence::CloudModel;
 use crate::send_telemetry_sync_from_app_ctx;
-use crate::server::ids::{ServerId, SyncId};
 use crate::server::retry_strategies::with_retry;
-use crate::server::server_api::ai::{
-    AIClient, AgentConfigSnapshot, GitCredential, TaskGitCredentialsError,
-};
+use crate::server::server_api::ai::{AIClient, GitCredential, TaskGitCredentialsError};
 use crate::server::server_api::managed_secrets::AppManagedSecretManager as ManagedSecretManager;
 use crate::server::server_api::{ServerApi, ServerApiProvider};
 use crate::server::team_scope::RequestTeamScope;
 use crate::terminal::view::ConversationRestorationInNewPaneType;
-use crate::workflows::workflow::Workflow;
 #[cfg(not(target_family = "wasm"))]
 use crate::workspaces::update_manager::{TeamUpdateManager, WorkspaceMetadataRetryPolicy};
 use crate::workspaces::user_workspaces::HeadlessTeamScope;
@@ -106,7 +104,7 @@ mod config_file;
 pub(crate) mod driver;
 mod environment;
 pub(crate) mod environment_snapshot;
-mod execution_config;
+pub(crate) mod execution_config;
 mod federate;
 mod harness_support;
 #[cfg(not(target_family = "wasm"))]
@@ -650,7 +648,7 @@ fn build_execution_task_and_options(
     AgentDriverOptions,
     Task,
     Option<String>,
-    crate::ai::cloud_environments::ProvidersConfig,
+    cloud_object_models::ProvidersConfig,
 )> {
     let RepositoryContract {
         supports_deferred_repositories,
@@ -682,10 +680,11 @@ fn build_execution_task_and_options(
     );
     let selected_harness = execution_config::harness(&config.harness)?;
     let model = if selected_harness == Harness::Oz {
+        let team_scope = execution_config::team_scope(config.team_id.as_ref())?;
         config
             .model_id
             .as_deref()
-            .map(|id| common::validate_agent_mode_base_model_id(id, ctx))
+            .map(|id| common::validate_execution_model_id(id, &team_scope, ctx))
             .transpose()?
     } else {
         None
@@ -718,8 +717,6 @@ fn build_execution_task_and_options(
         sources: execution_config::agent_hook_sources(config.agent_hook_sources)?,
         surface: driver::hooks::run_surface_for(true),
     };
-    let experimental = execution_config::experimental(config.experimental_json.as_deref());
-    log_factory_experimental_config(experimental.as_ref());
     let mut factory_skill_dirs = execution_config::factory_skill_dirs(config.factory_skill_dirs)?;
     let factory_definition_sha = execution_config::factory_definition_sha(config.factory_branch)?;
     let definition_skill_dirs = factory_skill_dirs.clone();
@@ -741,7 +738,7 @@ fn build_execution_task_and_options(
         use_factory_repositories,
         github_credential_mode: GitHubCredentialMode::Legacy,
         credential_store_owner: None,
-        experimental,
+        experimental: None,
         parent_run_id: config.parent_run_id.map(|id| id.into_inner()),
         should_share: FeatureFlag::AgentSharedSessions.is_enabled(),
         idle_on_complete,
@@ -761,6 +758,7 @@ fn build_execution_task_and_options(
                 execution_id.to_owned(),
                 working_dir.clone(),
                 supports_deferred_repositories,
+                &hooks.sources,
             )?;
             workspace.factory_skill_dirs = Some(factory_skill_dirs);
             workspace.definition_skill_dirs = Some(definition_skill_dirs);
@@ -1327,6 +1325,25 @@ impl AgentDriverRunner {
     }
 
     async fn bootstrap_git_credentials_for_task<E: Entity>(
+        foreground: &ModelSpawner<E>,
+        task_id_str: &str,
+        configure_git_credentials_with_github: bool,
+        use_factory_repositories: bool,
+        github_credential_mode: GitHubCredentialMode,
+    ) -> Result<(), AgentDriverError> {
+        Self::bootstrap_task_git_authentication(
+            foreground,
+            task_id_str,
+            configure_git_credentials_with_github,
+            use_factory_repositories,
+            github_credential_mode,
+        )
+        .await?;
+        driver::git_credentials::ensure_default_git_identity();
+        Ok(())
+    }
+
+    async fn bootstrap_task_git_authentication<E: Entity>(
         foreground: &ModelSpawner<E>,
         task_id_str: &str,
         configure_git_credentials_with_github: bool,
@@ -2085,7 +2102,7 @@ impl AgentDriverRunner {
                     harness: harness_name,
                     reason: reason.as_str(),
                 };
-                crate::send_telemetry_from_app_ctx!(event, ctx);
+                warp_core::send_telemetry_from_app_ctx!(event, ctx);
             })
             .await;
     }
@@ -2342,7 +2359,7 @@ fn launch_command(
     let cli_name = warp_cli::binary_name().unwrap_or_else(|| "warp".to_string());
     authenticate_then_execute(
         global_options.api_key.clone(),
-        &format!("You are not logged in - please log in with `{cli_name} login` to continue."),
+        &format!("Please log in again with `{cli_name} login` to continue."),
         ctx,
         move |ctx| dispatch_command(ctx, command.clone(), global_options.clone()),
     )
@@ -2360,20 +2377,31 @@ pub fn authenticate_then_execute(
     let auth_state = AuthStateProvider::handle(ctx).as_ref(ctx).get();
     let Some(authentication) = command_authentication(pending_api_key, auth_state.is_logged_in())
     else {
-        return Err(anyhow::anyhow!("{}", crate::i18n::ui_text(login_hint)));
+        return Err(anyhow::anyhow!(
+            "{} {}",
+            crate::i18n::ui_str("You are not logged in."),
+            crate::i18n::ui_text(login_hint)
+        ));
     };
 
     // On staging the warp-server is fronted by IAP, so establish an IAP token
     // before *any* warp-server request.
     let iap = IapManager::handle(ctx);
     if !iap.as_ref(ctx).is_enabled() || iap.as_ref(ctx).has_valid_token() {
-        authenticate_and_execute(ctx, parent_span, authentication, execute);
+        authenticate_and_execute(
+            ctx,
+            parent_span,
+            authentication,
+            login_hint.to_owned(),
+            execute,
+        );
         return Ok(());
     }
 
     let mut execute = Some(execute);
     let mut handled = false;
     let parent_span_for_iap = parent_span.clone();
+    let login_hint = login_hint.to_owned();
     ctx.subscribe_to_model(&iap, move |_, event, ctx| {
         let _guard = parent_span_for_iap.enter();
         if handled {
@@ -2389,6 +2417,7 @@ pub fn authenticate_then_execute(
                         ctx,
                         parent_span.clone(),
                         authentication.clone(),
+                        login_hint.clone(),
                         execute,
                     );
                 }
@@ -2416,10 +2445,9 @@ fn authenticate_and_execute(
     ctx: &mut AppContext,
     parent_span: tracing::Span,
     authentication: CommandAuthentication,
+    login_hint: String,
     execute: impl FnOnce(&mut AppContext) -> anyhow::Result<()> + 'static,
 ) {
-    let cli_name = warp_cli::binary_name().unwrap_or_else(|| "warp".to_string());
-
     // Subscribe to auth events and wait for validation before running the command.
     let mut execute_once = Some(execute);
     let mut dispatched = false;
@@ -2442,9 +2470,9 @@ fn authenticate_and_execute(
                 execute_once = None;
                 let auth_state = AuthStateProvider::handle(ctx).as_ref(ctx).get();
                 let message = if auth_state.is_api_key_authenticated() {
-                    "Your API key is invalid. Please provide a valid key via '--api-key' or the WARP_API_KEY environment variable.".to_string()
+                    crate::i18n::ui_str("Your API key is invalid. Please provide a valid key via '--api-key' or the WARP_API_KEY environment variable.")
                 } else {
-                    format!("Your credentials are invalid. Please log in again with `{cli_name} login`.")
+                    format!("{} {} {}", crate::i18n::ui_str("Your credentials are invalid."), crate::i18n::ui_text(&login_hint), crate::i18n::ui_str("If it appears that you are already logged in, log out and log in again."))
                 };
                 report_fatal_error(anyhow::anyhow!(message), ctx);
             }
@@ -2483,13 +2511,22 @@ fn report_fatal_error(err: anyhow::Error, ctx: &mut AppContext) {
 
     tracing::event!(tracing::Level::ERROR, tags.cloud_agent = true, message);
 
+    let mut message = err
+        .chain()
+        .map(|cause| crate::i18n::ui_text(&cause.to_string()))
+        .collect::<Vec<_>>()
+        .join("\n=> ");
+
     #[cfg(not(target_family = "wasm"))]
     {
         if let Ok(path) = log_file_path() {
             let _ = write!(
                 message,
-                "\n\nFor more information, check Warp logs at {}",
-                path.display()
+                "\n\n{}",
+                crate::i18n::ui_text(&format!(
+                    "For more information, check Warp logs at {}",
+                    path.display()
+                ))
             );
         }
     }
@@ -2637,7 +2674,23 @@ fn command_to_telemetry_event(command: &CliCommand) -> CliTelemetryEvent {
                         artifact_type: "pull_request",
                     }
                 }
+                ReportArtifactCommand::Screenshot(_) => {
+                    CliTelemetryEvent::HarnessSupportReportArtifact {
+                        artifact_type: "screenshot",
+                    }
+                }
+                ReportArtifactCommand::Video(_) => {
+                    CliTelemetryEvent::HarnessSupportReportArtifact {
+                        artifact_type: "video",
+                    }
+                }
             },
+            HarnessSupportCommand::PrMediaMarkdown => {
+                CliTelemetryEvent::HarnessSupportPrMediaMarkdown
+            }
+            HarnessSupportCommand::MediaArtifactLinks(_) => {
+                CliTelemetryEvent::HarnessSupportMediaArtifactLinks
+            }
             HarnessSupportCommand::ReportExternalReference(_) => {
                 CliTelemetryEvent::HarnessSupportReportArtifact {
                     artifact_type: "external_reference",

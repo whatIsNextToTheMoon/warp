@@ -32,13 +32,13 @@ use warp_graphql::queries::task_restricted_git_credentials::{
     GitHubCredentialMode, RestrictedTaskGitCredential,
 };
 use warp_managed_secrets::{ManagedSecretValue, convert_task_secrets};
-pub use warp_server_client::base_client::PREWARMED_SANDBOX_WORKLOAD_TOKEN_HEADER;
+use warp_server_client::HttpStatusError;
+use warp_server_client::base_client::PREWARMED_SANDBOX_WORKLOAD_TOKEN_HEADER;
 use warpui::r#async::FutureExt as _;
 use websocket::WebsocketMessage as _;
 
 use super::ServerApi;
 use super::ai::TaskGitCredentialsError;
-use super::presigned_upload::HttpStatusError;
 use crate::ChannelState;
 
 /// Bounds each complete request, including credential lookup and response decoding.
@@ -286,9 +286,9 @@ pub enum PrewarmedSandboxControlEvent {
     Unknown,
 }
 
-/// Decodes an assignment's execution configuration. A server that predates `agentHookSources` or
-/// `experimentalJson` omits the field; it has no value to send, so the run gets an empty list or no
-/// experiment values rather than failing to claim the assignment.
+/// Decodes an assignment's execution configuration. A server that predates agent hooks sends no
+/// `agentHookSources`; it has none to send, so the run gets an empty list rather than failing to
+/// claim the assignment.
 fn assignment_execution_config<'de, D>(
     deserializer: D,
 ) -> std::result::Result<Box<ExecutionConfiguration>, D::Error>
@@ -297,12 +297,18 @@ where
 {
     let mut value = serde_json::Value::deserialize(deserializer)?;
     if let Some(config) = value.as_object_mut() {
-        config
+        let sources = config
             .entry("agentHookSources")
             .or_insert_with(|| serde_json::Value::Array(Vec::new()));
-        config
-            .entry("experimentalJson")
-            .or_insert(serde_json::Value::Null);
+        if let Some(sources) = sources.as_array_mut() {
+            for source in sources {
+                if let Some(source) = source.as_object_mut() {
+                    source
+                        .entry("allowDeferred")
+                        .or_insert_with(|| serde_json::Value::Bool(false));
+                }
+            }
+        }
     }
     serde_json::from_value(value).map_err(serde::de::Error::custom)
 }
@@ -494,6 +500,7 @@ impl PrewarmedSandboxClient for ServerApi {
                 runner_preparation_contract_version: Some(1),
                 supports_deferred_repositories: Some(supports_deferred_repositories),
                 supports_agent_hooks: Some(true),
+                supports_deferred_agent_hooks: Some(supports_deferred_repositories),
             },
             request_context: get_request_context(),
         });

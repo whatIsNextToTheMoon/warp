@@ -1,4 +1,4 @@
-use crate::appearance::Appearance;
+use warp_core::ui::appearance::Appearance;
 use warpui::elements::{
     Align, ClippedScrollStateHandle, ClippedScrollable, Container, CrossAxisAlignment, Flex,
     MainAxisSize, ParentElement, ScrollbarWidth, Shrinkable,

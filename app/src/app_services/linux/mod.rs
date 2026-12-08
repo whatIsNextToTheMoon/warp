@@ -4,12 +4,11 @@ use std::os::unix::io::AsRawFd;
 
 use futures_util::FutureExt as _;
 use itertools::Itertools as _;
+use warp_core::channel::ChannelState;
 use warp_errors::report_if_error;
 use warpui::r#async::executor::BackgroundTask;
 use warpui::{AppContext, SingletonEntity};
 use zbus::{interface, proxy, zvariant};
-
-use crate::channel::ChannelState;
 
 /// Initializes application services.
 pub fn init(ctx: &mut AppContext) {

@@ -1,61 +1,49 @@
-use crate::features::FeatureFlag;
-use crate::report_if_error;
-use crate::settings::{InputSettings, WarpPromptSeparator};
-use crate::terminal::event::{BlockType, UserBlockCompleted};
-use crate::terminal::model::session::{ExecuteCommandOptions, Session, SessionsEvent};
-use crate::terminal::model_events::{ModelEvent, ModelEventDispatcher};
-use crate::{
-    editor::EditorView,
-    menu::{MenuItem, MenuItemFields},
-    terminal::{
-        model::{
-            block::{Block, BlockMetadata},
-            session::Sessions,
-        },
-        session_settings::{
-            GithubPrPromptChipDefaultValidation, SessionSettings, SessionSettingsChangedEvent,
-            ToolbarChipSelection,
-        },
-        view::{ContextMenuAction, PromptPart, PromptPosition, TerminalAction},
-    },
-};
-use ::settings::Setting as _;
-use futures::{pin_mut, FutureExt as _};
-use itertools::Itertools;
-use warp_completer::completer::{CommandExitStatus, CommandOutput};
-use warp_core::r#async::debounce;
-use warp_core::user_preferences::GetUserPreferences;
-
-use super::ChipResult;
-use super::{
-    chips_to_string,
-    context_chip::{
-        ChipAvailability, ChipDisabledReason, ChipFingerprintInput, ChipRuntimeCapabilities,
-        ContextChip, Environment, ExternalCommandsAvailability, GeneratorContext, PromptGenerator,
-        RefreshConfig, ShellCommandGenerator,
-    },
-    logging::{ChipCommandLogEntry, PromptChipExecutionPhase, PromptChipLogger},
-    prompt::Prompt,
-    ChipValue, ContextChipKind,
-};
-use crate::code_review::git_repo_model::{GitRepoStatusEvent, GitRepoStatusModel};
-use crate::code_review::github_repo_model::{GitHubRepoEvent, GitHubRepoModel};
-use crate::context_chips::display_chip::GitLineChanges;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash as _, Hasher as _};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
+
+use futures::{FutureExt as _, pin_mut};
+use itertools::Itertools;
 use parking_lot::FairMutex;
+use settings::Setting as _;
+use warp_completer::completer::{CommandExitStatus, CommandOutput};
+use warp_core::r#async::debounce;
+use warp_core::user_preferences::GetUserPreferences;
 use warp_errors::report_error;
+use warp_features::FeatureFlag;
+use warpui::r#async::{SpawnedFutureHandle, Timer};
 use warpui::{
-    r#async::{SpawnedFutureHandle, Timer},
     AppContext, Entity, EntityId, ModelAsRef, ModelContext, ModelHandle, SingletonEntity,
     ViewHandle, WeakModelHandle,
 };
-use crate::CLIAgentSessionsModel;
+
+use super::context_chip::{
+    ChipAvailability, ChipDisabledReason, ChipFingerprintInput, ChipRuntimeCapabilities,
+    ContextChip, Environment, ExternalCommandsAvailability, GeneratorContext, PromptGenerator,
+    RefreshConfig, ShellCommandGenerator,
+};
+use super::logging::{ChipCommandLogEntry, PromptChipExecutionPhase, PromptChipLogger};
+use super::prompt::Prompt;
+use super::{ChipResult, ChipValue, ContextChipKind, chips_to_string};
 use crate::ai::blocklist::agent_view::AgentViewController;
-use crate::settings::{AISettings, AISettingsChangedEvent};
+use crate::code_review::git_repo_model::{GitRepoStatusEvent, GitRepoStatusModel};
+use crate::code_review::github_repo_model::{GitHubRepoEvent, GitHubRepoModel};
+use crate::context_chips::display_chip::GitLineChanges;
+use crate::editor::EditorView;
+use crate::menu::{MenuItem, MenuItemFields};
+use crate::settings::{AISettings, AISettingsChangedEvent, InputSettings, WarpPromptSeparator};
+use crate::terminal::event::{BlockType, UserBlockCompleted};
+use crate::terminal::model::block::{Block, BlockMetadata};
+use crate::terminal::model::session::{ExecuteCommandOptions, Session, Sessions, SessionsEvent};
 use crate::terminal::model::terminal_model::TerminalModel;
+use crate::terminal::model_events::{ModelEvent, ModelEventDispatcher};
+use crate::terminal::session_settings::{
+    GithubPrPromptChipDefaultValidation, SessionSettings, SessionSettingsChangedEvent,
+    ToolbarChipSelection,
+};
+use crate::terminal::view::{ContextMenuAction, PromptPart, PromptPosition, TerminalAction};
+use crate::{CLIAgentSessionsModel, report_if_error};
 
 #[cfg(test)]
 #[path = "current_prompt_tests.rs"]
@@ -225,7 +213,7 @@ struct ShellCommandExecutionContext {
     command: String,
     current_dir_path: Option<String>,
     environment_variables: Option<HashMap<String, String>>,
-    shell_type: crate::terminal::shell::ShellType,
+    shell_type: warp_terminal::shell::ShellType,
 }
 
 impl CurrentPrompt {
@@ -1796,9 +1784,11 @@ impl CurrentPrompt {
         let current = *SessionSettings::as_ref(ctx).github_pr_chip_default_validation;
         if current != GithubPrPromptChipDefaultValidation::Suppressed {
             SessionSettings::handle(ctx).update(ctx, |settings, ctx| {
-                report_if_error!(settings
-                    .github_pr_chip_default_validation
-                    .set_value(GithubPrPromptChipDefaultValidation::Suppressed, ctx));
+                report_if_error!(
+                    settings
+                        .github_pr_chip_default_validation
+                        .set_value(GithubPrPromptChipDefaultValidation::Suppressed, ctx)
+                );
             });
         }
     }
@@ -1824,9 +1814,11 @@ impl CurrentPrompt {
             .unwrap_or(false);
         if gh_on_path {
             SessionSettings::handle(ctx).update(ctx, |settings, ctx| {
-                report_if_error!(settings
-                    .github_pr_chip_default_validation
-                    .set_value(GithubPrPromptChipDefaultValidation::Unvalidated, ctx));
+                report_if_error!(
+                    settings
+                        .github_pr_chip_default_validation
+                        .set_value(GithubPrPromptChipDefaultValidation::Unvalidated, ctx)
+                );
             });
         }
     }
@@ -1835,9 +1827,11 @@ impl CurrentPrompt {
         let current = *SessionSettings::as_ref(ctx).github_pr_chip_default_validation;
         if current == GithubPrPromptChipDefaultValidation::Unvalidated {
             SessionSettings::handle(ctx).update(ctx, |settings, ctx| {
-                report_if_error!(settings
-                    .github_pr_chip_default_validation
-                    .set_value(GithubPrPromptChipDefaultValidation::Validated, ctx));
+                report_if_error!(
+                    settings
+                        .github_pr_chip_default_validation
+                        .set_value(GithubPrPromptChipDefaultValidation::Validated, ctx)
+                );
             });
         }
     }

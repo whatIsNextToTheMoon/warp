@@ -1,13 +1,13 @@
 //! Onboarding-specific AI types and conversions.
 
-use crate::onboarding::slides::OnboardingModelInfo;
-use crate::onboarding::OnboardingAuthState;
-use ai::LLMId;
+use ai::llm_id::LLMId;
 use warp_core::ui::icons::Icon;
+use warp_server_auth::auth_state::AuthStateProvider;
 use warpui::{AppContext, SingletonEntity};
 
 use super::llms::{DisableReason, LLMInfo, LLMPreferences};
-use crate::auth::AuthStateProvider;
+use crate::onboarding::OnboardingAuthState;
+use crate::onboarding::slides::OnboardingModelInfo;
 use crate::workspaces::user_workspaces::UserWorkspaces;
 
 impl From<&LLMInfo> for OnboardingModelInfo {

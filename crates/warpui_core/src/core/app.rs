@@ -4,7 +4,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt::Debug;
 use std::path::Path;
 use std::pin::pin;
-use std::rc::{self, Rc};
+use std::rc;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, OnceLock};
 
@@ -31,12 +32,12 @@ use crate::actions::StandardAction;
 use crate::app_focus_telemetry::AppFocusInfo;
 use crate::assets::AssetProvider;
 use crate::assets::asset_cache::{AssetCache, AssetHandle, AssetSource, AssetState};
-use crate::r#async::executor::{self, Background, Foreground, ForegroundTask};
-use crate::r#async::{FutureId, SpawnableOutput, Timer, block_on};
+use crate::r#async::executor::{Background, Foreground, ForegroundTask};
+use crate::r#async::{FutureId, SpawnableOutput, Timer, block_on, executor};
 use crate::core::{ActionType, StoredView, Window};
 use crate::event::KeyState;
-use crate::fonts::{self, ExternalFontFamily, FallbackFontModel, RequestedFallbackFontSource};
-use crate::image_cache::{self, ImageCache};
+use crate::fonts::{ExternalFontFamily, FallbackFontModel, RequestedFallbackFontSource};
+use crate::image_cache::ImageCache;
 use crate::keymap::{
     BindingLens, Context, CustomTag, DescriptionContext, EditableBinding, EditableBindingLens,
     FixedBinding, IsBindingValid, Keystroke, MatchResult, Matcher, Trigger,
@@ -49,12 +50,12 @@ use crate::platform::app::TerminationResult;
 use crate::platform::file_picker::{FilePickerConfiguration, FilePickerError};
 use crate::platform::keyboard::KeyCode;
 use crate::platform::{
-    self, Cursor, FullscreenState, MicrophoneAccessState, SaveFilePickerConfiguration, SystemTheme,
+    Cursor, FullscreenState, MicrophoneAccessState, SaveFilePickerConfiguration, SystemTheme,
     TerminationMode, WindowBounds, WindowContext, WindowOptions, WindowStyle,
 };
 use crate::presenter::{CursorUpdate, DispatchedActionKind};
 use crate::util::post_inc;
-use crate::windowing::{self, WindowCallbacks, WindowManager};
+use crate::windowing::{WindowCallbacks, WindowManager};
 use crate::{
     AccessibilityData, Action, AddSingletonModel, AddWindowOptions, AnyModel, AnyModelHandle,
     ApplicationBundleInfo, Clipboard, CursorInfo, Effect, Element, Entity, EntityId, EntityIdMap,
@@ -62,7 +63,7 @@ use crate::{
     NextNewWindowsHasThisWindowsBoundsUponClose, Presenter, ReadModel, ReadView, Scene,
     SingletonEntity, SpawnedFuture, TaskId, TypedActionView, UpdateModel, UpdateView, View,
     ViewAsRef, ViewContext, ViewHandle, ViewUpdateError, WindowId, WindowInvalidation, ZoomFactor,
-    assets, rendering,
+    assets, fonts, image_cache, platform, rendering, windowing,
 };
 
 #[cfg(feature = "tui")]
@@ -1687,7 +1688,7 @@ impl AppContext {
         // If there are no handlers registered for the given action, then we can return early
         // without needing to look at the responder chain at all, since no views will handle it
         let Some(mut handlers) = self.typed_actions.remove(&action_type) else {
-            log::warn!("Dispatched action has no handlers: {:?}", &action);
+            log::warn!("Dispatched action has no handlers: {:?}", action);
             return false;
         };
 
@@ -1761,7 +1762,7 @@ impl AppContext {
         arg: &dyn Any,
     ) {
         if let Some((name, mut handlers)) = self.global_actions.remove_entry(name) {
-            log::debug!("dispatching global action for {}", &name);
+            log::debug!("dispatching global action for {name}");
             self.pending_flushes += 1;
             for handler in handlers.iter_mut().rev() {
                 handler(arg, location, self);
@@ -3762,7 +3763,7 @@ impl AppContext {
         if font_family_bytes.is_empty() {
             log::warn!(
                 "Failed to load any fonts for the family {}",
-                &fallback_family.name
+                fallback_family.name
             );
             return;
         }
@@ -3883,10 +3884,8 @@ impl AppContext {
         window_id: WindowId,
         presenter: Rc<RefCell<Presenter>>,
     ) -> crate::windowing::EventDispatchResult {
-        let is_passive_event = matches!(
-            &event,
-            Event::MouseMoved { .. } | Event::ScrollWheel { .. }
-        );
+        let is_passive_event =
+            matches!(&event, Event::MouseMoved { .. } | Event::ScrollWheel { .. });
         if !is_passive_event {
             App::record_last_active_timestamp();
         }

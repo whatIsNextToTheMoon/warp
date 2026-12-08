@@ -8,12 +8,12 @@ use diesel::prelude::*;
 use diesel::result::Error;
 use diesel::sqlite::SqliteConnection;
 use itertools::Itertools;
+use persistence::model::Block;
+use persistence::schema::ai_queries;
+use persistence::{model, schema};
 
-use super::model::Block;
-use super::{model, schema};
 use crate::ai::blocklist::{PersistedAIInput, PersistedAIInputType, SerializedBlockListItem};
 use crate::app_state::PaneUuid;
-use crate::persistence::schema::ai_queries;
 use crate::terminal::model::block::{
     MAX_PERSISTED_STYLIZED_OUTPUT_BYTES, SerializedAgentViewVisibility, SerializedBlock,
 };
@@ -259,7 +259,7 @@ pub(super) fn get_all_restored_blocks(
         })
         .collect::<HashMap<_, Vec<SerializedBlockListItem>>>();
 
-    for (_, blocks) in all_block_items_by_pane.iter_mut() {
+    for blocks in all_block_items_by_pane.values_mut() {
         blocks.sort_by_key(|item| item.start_ts());
         // Only keep most recent command blocks
         blocks.drain(

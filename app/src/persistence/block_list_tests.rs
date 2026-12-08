@@ -5,6 +5,8 @@
 
 use std::sync::Arc;
 
+use ai::llm_id::LLMId;
+use ai_types::AIConversationId;
 use chrono::{DateTime, Duration, Local};
 use diesel::sqlite::SqliteConnection;
 use diesel::{Connection, ExpressionMethods, QueryDsl, RunQueryDsl};
@@ -14,10 +16,8 @@ use super::{
     delete_block, process_ai_queries_for_nld_history_match, process_ai_queries_for_uparrow_prompt,
     read_recent_ai_queries, save_block, save_block_with_limits, upsert_ai_query_with_limit,
 };
-use crate::ai::agent::conversation::AIConversationId;
 use crate::ai::agent::{AIAgentExchangeId, AIAgentInput, UserQueryMode};
 use crate::ai::blocklist::{AIQueryHistoryOutputStatus, PersistedAIInput, PersistedAIInputType};
-use crate::ai::llms::LLMId;
 use crate::terminal::model::block::SerializedBlock;
 
 /// Builds an in-memory SQLite database with all migrations applied.
@@ -58,7 +58,7 @@ fn with_start_ts(query: Arc<PersistedAIInput>, start_ts: DateTime<Local>) -> Arc
 }
 
 fn ai_query_count(conn: &mut SqliteConnection) -> i64 {
-    use crate::persistence::schema::ai_queries::dsl::ai_queries;
+    use persistence::schema::ai_queries::dsl::ai_queries;
     ai_queries
         .count()
         .first(conn)
@@ -67,7 +67,7 @@ fn ai_query_count(conn: &mut SqliteConnection) -> i64 {
 
 /// Returns the persisted `exchange_id`s ordered by `id` ascending (i.e. insertion / FIFO order).
 fn remaining_exchange_ids(conn: &mut SqliteConnection) -> Vec<String> {
-    use crate::persistence::schema::ai_queries::dsl::{ai_queries, exchange_id, id};
+    use persistence::schema::ai_queries::dsl::{ai_queries, exchange_id, id};
     ai_queries
         .select(exchange_id)
         .order(id.asc())
@@ -76,7 +76,7 @@ fn remaining_exchange_ids(conn: &mut SqliteConnection) -> Vec<String> {
 }
 
 fn input_json_for_exchange(conn: &mut SqliteConnection, exchange: &str) -> String {
-    use crate::persistence::schema::ai_queries::dsl::{ai_queries, exchange_id, input};
+    use persistence::schema::ai_queries::dsl::{ai_queries, exchange_id, input};
     ai_queries
         .filter(exchange_id.eq(exchange))
         .select(input)
@@ -111,7 +111,10 @@ fn delete_block_removes_only_the_target_block_in_the_target_pane() {
     )
     .expect("target block should delete");
 
-    use crate::persistence::schema::blocks::dsl::{block_id, blocks, pane_leaf_uuid};
+    use {
+        persistence::schema::blocks::dsl::block_id, persistence::schema::blocks::dsl::blocks,
+        persistence::schema::blocks::dsl::pane_leaf_uuid,
+    };
     let target_ids = blocks
         .filter(pane_leaf_uuid.eq(target_pane))
         .select(block_id)
@@ -138,8 +141,10 @@ fn save_block_upserts_in_place_for_the_same_pane_and_block_id() {
     save_block(&mut conn, pane.clone(), &first, true).expect("first block should save");
     save_block(&mut conn, pane.clone(), &updated, true).expect("block should update");
 
-    use crate::persistence::schema::blocks::dsl::{
-        blocks, pane_leaf_uuid, stylized_output, stylized_output_bytes,
+    use {
+        persistence::schema::blocks::dsl::blocks, persistence::schema::blocks::dsl::pane_leaf_uuid,
+        persistence::schema::blocks::dsl::stylized_output,
+        persistence::schema::blocks::dsl::stylized_output_bytes,
     };
     let saved = blocks
         .filter(pane_leaf_uuid.eq(pane))
@@ -165,7 +170,10 @@ fn save_block_evicts_oldest_blocks_over_the_byte_budget() {
             .expect("block should save within bounded history");
     }
 
-    use crate::persistence::schema::blocks::dsl::{block_id, blocks, id, pane_leaf_uuid};
+    use {
+        persistence::schema::blocks::dsl::block_id, persistence::schema::blocks::dsl::blocks,
+        persistence::schema::blocks::dsl::id, persistence::schema::blocks::dsl::pane_leaf_uuid,
+    };
     let saved_ids = blocks
         .filter(pane_leaf_uuid.eq(pane))
         .select(block_id)
@@ -197,7 +205,10 @@ fn save_block_evicts_oldest_blocks_over_the_count_budget() {
             .expect("block should save within bounded history");
     }
 
-    use crate::persistence::schema::blocks::dsl::{block_id, blocks, id, pane_leaf_uuid};
+    use {
+        persistence::schema::blocks::dsl::block_id, persistence::schema::blocks::dsl::blocks,
+        persistence::schema::blocks::dsl::id, persistence::schema::blocks::dsl::pane_leaf_uuid,
+    };
     let saved_ids = blocks
         .filter(pane_leaf_uuid.eq(pane))
         .select(block_id)

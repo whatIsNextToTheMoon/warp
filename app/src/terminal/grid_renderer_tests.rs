@@ -1,14 +1,14 @@
 use pathfinder_color::ColorU;
 use pathfinder_geometry::rect::RectF;
 use pathfinder_geometry::vector::{Vector2F, vec2f};
+use warp_terminal::model::index::Point;
+use warp_terminal::model::selection::SelectionPoint;
 use warpui::fonts::Cache as FontCache;
 use warpui::units::{IntoLines, Lines, Pixels};
 
-use super::{active_or_next_match, CachedBackgroundColor, ColorSampler};
+use super::{CachedBackgroundColor, ColorSampler, active_or_next_match};
 use crate::terminal::grid_size_util::calculate_grid_baseline_position;
-use crate::terminal::model::index::Point;
-use crate::terminal::model::selection::SelectionPoint;
-use crate::terminal::{SizeInfo, grid_renderer};
+use {crate::terminal::grid_renderer, warp_terminal::SizeInfo};
 
 fn rect_from_points(min_x: f32, min_y: f32, max_x: f32, max_y: f32) -> RectF {
     RectF::from_points(vec2f(min_x, min_y), vec2f(max_x, max_y))

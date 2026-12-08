@@ -1,47 +1,48 @@
-use crate::appearance::Appearance;
-use crate::auth::auth_manager::{AuthManager, AuthManagerEvent};
-use crate::auth::auth_view_modal::AuthRedirectPayload;
-use crate::auth::auth_view_shared_helpers::{
-    PrivacySettingsActions, PrivacySettingsHandles, render_privacy_settings_toggles,
-};
-use crate::auth::login_failure_notification::{self, LoginFailureReason};
-use crate::editor::{EditorView, SingleLineEditorOptions, TextColors, TextOptions};
-use crate::server::telemetry::{LoginEventSource, TelemetryEvent};
-use crate::settings::PrivacySettings;
-use crate::themes::theme::Fill as ThemeFill;
-use crate::util::bindings::CustomAction;
-use crate::{safe_error, send_telemetry_from_ctx, send_telemetry_sync_from_ctx};
+use std::cell::Cell;
 
-use crate::onboarding::components::feature_optout_dialog::{
-    render_feature_optout_dialog, FeatureOptOutDialog,
-};
-use crate::onboarding::slides::{layout, slide_content};
-use crate::onboarding::{OnboardingIntention, AI_FEATURES, WARP_DRIVE_FEATURES};
 use pathfinder_color::ColorU;
-use ui_components::{button, Component as _, Options as _};
-use warp_core::features::FeatureFlag;
-use warp_core::ui::theme::color::internal_colors;
+use pathfinder_geometry::vector::vec2f;
+use ui_components::{Component as _, Options as _, button};
 use warp_core::ui::Icon;
+use warp_core::ui::appearance::Appearance;
+use warp_core::ui::theme::Fill as ThemeFill;
+use warp_core::ui::theme::color::internal_colors;
+use warp_core::{safe_error, send_telemetry_from_ctx};
+use warp_features::FeatureFlag;
+use warpui::actions::StandardAction;
 use warpui::clipboard::ClipboardContent;
 use warpui::elements::{
-    Align, Border, CacheOption, ClippedScrollStateHandle, ConstrainedBox, Container, CornerRadius,
-    CrossAxisAlignment, Dismiss, Fill, Flex, FormattedTextElement, HighlightedHyperlink, Image,
-    MainAxisAlignment, MainAxisSize, MouseStateHandle, OffsetPositioning, ParentElement, Radius,
-    Shrinkable, Stack,
+    Align, Border, CacheOption, ChildAnchor, ClippedScrollStateHandle, ConstrainedBox, Container,
+    CornerRadius, CrossAxisAlignment, Dismiss, Fill, Flex, FormattedTextElement,
+    HighlightedHyperlink, Image, MainAxisAlignment, MainAxisSize, MouseStateHandle,
+    OffsetPositioning, ParentAnchor, ParentElement, ParentOffsetBounds, Radius, Shrinkable, Stack,
 };
 use warpui::fonts::Weight;
 use warpui::keymap::{FixedBinding, Keystroke};
 use warpui::text_layout::TextAlignment;
 use warpui::ui_components::components::{Coords, UiComponent, UiComponentStyles};
 use warpui::{
-    actions::StandardAction, AppContext, Element, Entity, FocusContext, SingletonEntity,
-    TypedActionView, UpdateModel, View, ViewContext, ViewHandle,
+    AppContext, Element, Entity, FocusContext, SingletonEntity, TypedActionView, UpdateModel, View,
+    ViewContext, ViewHandle,
 };
 
-use std::cell::Cell;
-
-use pathfinder_geometry::vector::vec2f;
-use warpui::elements::{ChildAnchor, ParentAnchor, ParentOffsetBounds};
+use crate::auth::auth_manager::{AuthManager, AuthManagerEvent};
+use crate::auth::auth_view_modal::AuthRedirectPayload;
+use crate::auth::auth_view_shared_helpers::{
+    PrivacySettingsActions, PrivacySettingsHandles, render_privacy_settings_toggles,
+};
+use crate::auth::login_failure_notification;
+use crate::auth::login_failure_notification::LoginFailureReason;
+use crate::editor::{EditorView, SingleLineEditorOptions, TextColors, TextOptions};
+use crate::onboarding::components::feature_optout_dialog::{
+    FeatureOptOutDialog, render_feature_optout_dialog,
+};
+use crate::onboarding::slides::{layout, slide_content};
+use crate::onboarding::{AI_FEATURES, OnboardingIntention, WARP_DRIVE_FEATURES};
+use crate::send_telemetry_sync_from_ctx;
+use crate::server::telemetry::{LoginEventSource, TelemetryEvent};
+use crate::settings::PrivacySettings;
+use crate::util::bindings::CustomAction;
 
 const TOS_URL: &str = "https://www.warp.dev/terms-of-service";
 
@@ -372,7 +373,7 @@ impl LoginSlideView {
     fn handle_auth_manager_event(&mut self, event: &AuthManagerEvent, ctx: &mut ViewContext<Self>) {
         match event {
             AuthManagerEvent::AuthFailed(err) => {
-                use crate::server::server_api::auth::UserAuthenticationError;
+                use warp_server_client::auth::UserAuthenticationError;
                 if let UserAuthenticationError::InvalidStateParameter = err {
                     self.last_login_failure_reason =
                         Some(LoginFailureReason::InvalidStateParameter);

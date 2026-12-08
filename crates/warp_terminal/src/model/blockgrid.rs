@@ -1,14 +1,14 @@
-use instant::Instant;
-use pathfinder_color::ColorU;
 use std::collections::HashMap;
 use std::io;
 use std::num::NonZeroUsize;
 use std::ops::{Range, RangeInclusive};
 use std::sync::{Arc, OnceLock};
 
+use instant::Instant;
+use pathfinder_color::ColorU;
 use pathfinder_geometry::vector::Vector2F;
+use regex_dfas::RegexDFAs;
 
-use super::find::RegexDFAs;
 use super::grid::RespectDisplayedOutput;
 use super::image_map::StoredImageMetadata;
 use super::kitty::{KittyAction, KittyResponse};
@@ -17,9 +17,10 @@ use super::selection::ScrollDelta;
 use super::{GridStorage, KeyboardModes, KeyboardModesApplyBehavior};
 use crate::SizeInfo;
 use crate::event_listener::ChannelEventListener;
+use crate::model::ansi;
 use crate::model::ansi::{
-    self, Attr, CharsetIndex, ClearMode, CursorShape, CursorStyle, LineClearMode, Mode,
-    PrecmdValue, PreexecValue, StandardCharset, TabulationClearMode,
+    Attr, CharsetIndex, ClearMode, CursorShape, CursorStyle, LineClearMode, Mode, PrecmdValue,
+    PreexecValue, StandardCharset, TabulationClearMode,
 };
 use crate::model::grid::Dimensions;
 use crate::model::grid::grid_handler::{GridHandler, PerformResetGridChecks, RegexIter};

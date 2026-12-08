@@ -1,5 +1,5 @@
-use crate::appearance::Appearance;
 use crate::onboarding::OnboardingIntention;
+use warp_core::ui::appearance::Appearance;
 use warpui::elements::Empty;
 use warpui::{
     AppContext, Element, Entity, ModelHandle, SingletonEntity, TypedActionView, View, ViewContext,
@@ -66,7 +66,9 @@ impl OnboardingCalloutView {
     fn with_model(model: ModelHandle<OnboardingCalloutModel>, ctx: &mut ViewContext<Self>) -> Self {
         ctx.subscribe_to_model(&model, |_me, _model, event, ctx| {
             let event = match event {
-                OnboardingCalloutModelEvent::StateUpdated => OnboardingCalloutViewEvent::StateUpdated,
+                OnboardingCalloutModelEvent::StateUpdated => {
+                    OnboardingCalloutViewEvent::StateUpdated
+                }
                 OnboardingCalloutModelEvent::Completed(final_state) => {
                     OnboardingCalloutViewEvent::Completed {
                         final_state: *final_state,

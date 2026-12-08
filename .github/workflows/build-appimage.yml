@@ -50,9 +50,9 @@ jobs:
         uses: taiki-e/install-action@v2
         with:
           tool: nextest
-      - name: Run editor and terminal regressions
+      - name: Run editor, terminal, and upstream merge regressions
         run: >-
-          xvfb-run -a cargo nextest run --locked --no-fail-fast -p warp -p warp_files -p warpui_core --lib
+          xvfb-run -a cargo nextest run --locked --no-fail-fast -p warp -p warp_files -p warpui_core -p ui_components --lib
           -E 'test(editor_file_reader::tests::) or test(symbol_pair) or test(test_autocomplete_symbols)
           or test(rejected_editor_content) or test(custom_title_preserves_live_spinner)
           or test(custom_title_does_not_stack_duplicate_spinner_frames)
@@ -62,7 +62,10 @@ jobs:
           or test(active_block_snapshot_)
           or test(read_only_connection_pool_)
           or test(fonts::tests::)
-          or test(completion_sources_resolution_tests)'
+          or test(completion_sources_resolution_tests)
+          or test(i18n::tests::)
+          or test(lightbox::viewport::tests::)
+          or test(root_view::tests::test_sync_)'
 
   arch_package:
     needs: regression_tests

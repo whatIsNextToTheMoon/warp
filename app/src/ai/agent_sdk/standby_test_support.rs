@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use chrono::TimeDelta;
 use futures::channel::oneshot;
 use futures::executor::block_on;
-use futures::{FutureExt as _, StreamExt as _, future, sink};
+use futures::{future, sink};
 use warpui::r#async::FutureExt as _;
 
 use super::super::*;
@@ -233,6 +233,8 @@ pub(super) fn connection() -> (ConnectionAttempt, TestServer) {
 
 pub(super) fn execution_config() -> ExecutionConfiguration {
     ExecutionConfiguration {
+        session_agent_messages: None,
+        session_lifecycle_events: None,
         task_id: "run-id".into(),
         execution_id: "42".into(),
         conversation_id: None,
@@ -259,7 +261,6 @@ pub(super) fn execution_config() -> ExecutionConfiguration {
         idle_on_fail_seconds: None,
         snapshot_disabled: true,
         agent_hook_sources: Vec::new(),
-        experimental_json: None,
     }
 }
 
