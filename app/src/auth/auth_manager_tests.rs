@@ -405,6 +405,12 @@ fn local_only_auth_does_not_restore_or_erase_secure_storage() {
         assert!(auth_state.credentials().is_none());
         auth_state.set_user(Some(User::test()));
         auth_state.set_credentials(Some(Credentials::Bearer("ignored-token".into())));
+        auth_state.apply_remote_server_auth_context(
+            "ignored-daemon-token".into(),
+            "ignored-user".into(),
+            "local@example.invalid".into(),
+        );
+        assert!(auth_state.user().is_none());
         assert!(!auth_state.is_logged_in());
         assert!(auth_state.credentials().is_none());
         assert!(matches!(

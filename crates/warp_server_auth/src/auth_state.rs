@@ -297,6 +297,10 @@ impl AuthState {
         user_id: String,
         user_email: String,
     ) {
+        if !warp_core::cloud::is_enabled() {
+            return;
+        }
+
         self.set_remote_server_bearer_token(auth_token);
         self.set_remote_server_user(user_id, user_email);
     }

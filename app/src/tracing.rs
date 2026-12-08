@@ -14,6 +14,11 @@ mod native;
 const DEFAULT_EXPORT_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub fn init() -> anyhow::Result<Initialization> {
+    if !warp_core::cloud::is_enabled() {
+        install_no_subscriber()?;
+        return Ok(Initialization::default());
+    }
+
     #[cfg(target_family = "wasm")]
     {
         install_no_subscriber()?;
@@ -40,6 +45,11 @@ pub(crate) fn create_child_process_handoff(
 pub(crate) fn init_child_process(
     scope_file: &std::path::Path,
 ) -> anyhow::Result<(Initialization, opentelemetry::Context)> {
+    if !warp_core::cloud::is_enabled() {
+        install_no_subscriber()?;
+        return Ok((Initialization::default(), opentelemetry::Context::new()));
+    }
+
     let config =
         child_process::ChildProcessTracingConfig::consume(scope_file).unwrap_or_else(|_| {
             log::warn!("Child-process tracing unavailable: invalid credential handoff");
@@ -58,6 +68,10 @@ pub fn start_auth_refresh(
     client: std::sync::Arc<crate::server::server_api::managed_secrets::AppManagedSecretsClient>,
     ctx: &mut warpui::AppContext,
 ) {
+    if !warp_core::cloud::is_enabled() {
+        return;
+    }
+
     native::start_auth_refresh(client, ctx);
 }
 
@@ -67,6 +81,10 @@ pub(crate) fn assign_run_credentials(
     client: std::sync::Arc<crate::server::server_api::managed_secrets::AppManagedSecretsClient>,
     ctx: &mut warpui::AppContext,
 ) {
+    if !warp_core::cloud::is_enabled() {
+        return;
+    }
+
     native::assign_run_credentials(runtime_env, client, ctx);
 }
 

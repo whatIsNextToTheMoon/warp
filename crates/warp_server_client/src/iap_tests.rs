@@ -508,3 +508,24 @@ fn fetch_iap_token_via_wif_errors_on_iam_failure() {
         "unexpected error: {err:#}"
     );
 }
+
+#[test]
+fn local_only_iap_does_not_load_or_refresh_credentials() {
+    App::test((), |mut app| async move {
+        let _cloud = warp_core::cloud::disable_for_test();
+        let manager = app.add_model(|ctx| {
+            IapManager::new(
+                Some(Arc::new(test_state())),
+                Box::new(|_| panic!("local mode must not invoke gcloud")),
+                None,
+                ctx,
+            )
+        });
+        manager.update(&mut app, |manager, ctx| {
+            manager.start_refresh(ctx);
+            manager.ensure_access(ctx);
+            assert!(!manager.is_enabled());
+            assert!(manager.refresh_timer.is_none());
+        });
+    });
+}

@@ -457,9 +457,9 @@ fn is_blocked_cloud_url(url: &reqwest::Url) -> bool {
 
 fn validate_request_url(url: &reqwest::Url) -> reqwest::Result<()> {
     if is_blocked_cloud_url(url) {
-        // reqwest's error constructor is private. A hostless, non-network URI produces a builder
-        // error without DNS, proxy negotiation, request hooks, or any connection attempt.
-        return "warp-cloud-disabled:".into_url().map(|_| ());
+        // reqwest's error constructor is private. Converting a request with the default relative
+        // URI produces a builder error without a client, DNS, request hooks, or a connection.
+        return reqwest::Request::try_from(http::Request::new(Vec::<u8>::new())).map(|_| ());
     }
     Ok(())
 }

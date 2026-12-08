@@ -236,7 +236,7 @@ impl IapManager {
         ctx: &mut ModelContext<Self>,
     ) -> Self {
         let mut manager = Self {
-            state,
+            state: state.filter(|_| warp_core::cloud::is_enabled()),
             path_resolver,
             managed_mint,
             consecutive_failures: 0,

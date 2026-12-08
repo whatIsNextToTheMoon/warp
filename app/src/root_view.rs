@@ -1908,6 +1908,10 @@ impl RootView {
 
     // Switch to Auth Screen while destroying Workspace.
     fn log_out(&mut self, _: &(), ctx: &mut ViewContext<Self>) -> bool {
+        if !warp_core::cloud::is_enabled() {
+            return true;
+        }
+
         self.auth_onboarding_state.log_out(ctx);
         ctx.focus_self();
         ctx.notify();
