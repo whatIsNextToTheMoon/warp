@@ -4550,6 +4550,8 @@ fn local_only_restored_conversations_do_not_start_streams() {
             streamer.reevaluate_eligibility(id, ctx);
             assert!(streamer.streams.is_empty());
         });
-        assert!(history.as_ref(&app).conversation(&id).is_some());
+        history.read(&app, |history, _| {
+            assert!(history.conversation(&id).is_some())
+        });
     });
 }
