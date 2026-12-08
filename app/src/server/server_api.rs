@@ -1359,6 +1359,13 @@ impl ServerApi {
     }
 
     pub async fn server_time(&self) -> Result<ServerTime> {
+        if !warp_core::cloud::is_enabled() {
+            return Ok(ServerTime {
+                time_at_fetch: Utc::now().fixed_offset(),
+                fetched_at: Instant::now(),
+            });
+        }
+
         if let Some(cached) = self.cached_server_time() {
             return Ok(cached);
         }

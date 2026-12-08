@@ -1,3 +1,5 @@
+pub mod cloud;
+
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use enum_iterator::{Sequence, cardinality};
@@ -1145,6 +1147,10 @@ pub const RUNTIME_FEATURE_FLAGS: &[FeatureFlag] = &[FeatureFlag::LocalClaudeCode
 
 impl FeatureFlag {
     pub fn is_enabled(&self) -> bool {
+        if !cloud::is_enabled() && self.requires_warp_cloud() {
+            return false;
+        }
+
         #[cfg(all(debug_assertions, not(feature = "test-util")))]
         {
             use std::sync::atomic::Ordering;
@@ -1158,6 +1164,66 @@ impl FeatureFlag {
             .or(USER_PREFERENCE_MAP[*self as usize].get())
             .or(Some(FLAG_STATES[*self as usize].load(Ordering::Relaxed)))
             .unwrap_or(false)
+    }
+
+    fn requires_warp_cloud(&self) -> bool {
+        matches!(
+            self,
+            Self::Changelog
+                | Self::CocoaSentry
+                | Self::CrashReporting
+                | Self::Autoupdate
+                | Self::LogExpensiveFramesInSentry
+                | Self::WithSandboxTelemetry
+                | Self::RecordAppActiveEvents
+                | Self::CloudObjects
+                | Self::FetchChannelVersionsFromWarpServer
+                | Self::CreatingSharedSessions
+                | Self::ViewingSharedSessions
+                | Self::AgentModeAnalytics
+                | Self::FetchGenericStringObjects
+                | Self::SharedWithMe
+                | Self::SessionSharingAcls
+                | Self::ForceLogin
+                | Self::CloudEnvironments
+                | Self::ScheduledAmbientAgents
+                | Self::CloudMode
+                | Self::CloudModeFromLocalSession
+                | Self::CloudModeHostSelector
+                | Self::CloudConversations
+                | Self::AmbientAgentsRTC
+                | Self::SyncAmbientPlans
+                | Self::AmbientAgentsImageUpload
+                | Self::CloudModeImageContext
+                | Self::CwdScopedCloudSkills
+                | Self::OzHandoff
+                | Self::CloudModeSetupV2
+                | Self::CloudModeInputV2
+                | Self::HandoffCloudCloud
+                | Self::HandoffLocalCloud
+                | Self::CloudAgentExecutionConfig
+                | Self::CloudAgentShellRespawn
+                | Self::CloudRunners
+                | Self::CloudAgentRunners
+                | Self::PeriodicHandoffCheckpoints
+                | Self::ShellWidgetHandoff
+                | Self::AgentSharedSessions
+                | Self::GlobalAIAnalyticsBanner
+                | Self::GlobalAIAnalyticsCollection
+                | Self::RemoteCodebaseIndexing
+                | Self::PredictAMQueries
+                | Self::PromptSuggestionsViaMAA
+                | Self::AgentPredict
+                | Self::FullSourceCodeEmbedding
+                | Self::AgentOnboarding
+                | Self::AccountFirstOnboarding
+                | Self::ChatGPTSubscription
+                | Self::SuperGrok
+                | Self::GeminiEnterprise
+                | Self::SoloUserByok
+                | Self::FactoryMcp
+                | Self::PreviewUrlsMcp
+        )
     }
 
     #[allow(dead_code)]

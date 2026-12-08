@@ -107,6 +107,10 @@ impl WebSocket {
         protocols: impl IntoIterator<Item = &str>,
     ) -> anyhow::Result<Self> {
         let mut request = request.into_client_request()?;
+        anyhow::ensure!(
+            !warp_features::cloud::is_warp_host(request.uri().host().unwrap_or_default()),
+            "Warp cloud services are disabled in this build"
+        );
         let protocols = protocols.into_iter().join(", ");
         if !protocols.is_empty() {
             request
@@ -123,6 +127,11 @@ impl WebSocket {
         url: impl AsRef<str>,
         protocols: impl IntoIterator<Item = &str>,
     ) -> anyhow::Result<Self> {
+        let parsed = url::Url::parse(url.as_ref())?;
+        anyhow::ensure!(
+            !warp_features::cloud::is_warp_host(parsed.host_str().unwrap_or_default()),
+            "Warp cloud services are disabled in this build"
+        );
         let socket = imp::connect(url, protocols).await?;
         Ok(Self(socket))
     }
@@ -200,3 +209,7 @@ pub trait Stream: futures::Stream<Item = Result<Message, Error>> + Send + Unpin 
 impl<T> Sink for T where T: futures::Sink<Message, Error = Error> + Send + Unpin + 'static {}
 impl<T> Stream for T where T: futures::Stream<Item = Result<Message, Error>> + Send + Unpin + 'static
 {}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+#[path = "lib_tests.rs"]
+mod tests;

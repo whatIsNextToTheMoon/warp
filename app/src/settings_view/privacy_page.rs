@@ -220,17 +220,20 @@ impl PrivacyPageView {
     }
 
     fn build_page() -> PageType<Self> {
-        let mut widgets: Vec<Box<dyn SettingsWidget<View = Self>>> = vec![
-            Box::new(SecretRedactionWidget::default()),
-            Box::new(AppAnalyticsWidget::default()),
-            Box::new(CrashReportsWidget::default()),
-            Box::new(CloudConversationStorageWidget::default()),
-        ];
+        let mut widgets: Vec<Box<dyn SettingsWidget<View = Self>>> =
+            vec![Box::new(SecretRedactionWidget::default())];
+        if warp_core::cloud::is_enabled() {
+            widgets.extend([
+                Box::new(AppAnalyticsWidget::default()) as Box<dyn SettingsWidget<View = Self>>,
+                Box::new(CrashReportsWidget::default()),
+                Box::new(CloudConversationStorageWidget::default()),
+                Box::new(DataManagementWidget::default()),
+                Box::new(PrivacyPolicyWidget::default()),
+            ]);
+        }
         if ContextFlag::NetworkLogConsole.is_enabled() {
             widgets.push(Box::new(NetworkLogWidget::default()));
         }
-        widgets.push(Box::new(DataManagementWidget::default()));
-        widgets.push(Box::new(PrivacyPolicyWidget::default()));
         PageType::new_uncategorized(widgets, Some(PageTitle::new("Privacy")))
     }
 

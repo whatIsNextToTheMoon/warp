@@ -40,6 +40,7 @@ gloo.workspace = true
 wasm-bindgen-futures.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+mockito.workspace = true
 # Install a real OTEL tracer/subscriber in tests so an active span produces a
 # valid span context for the trace-link header.
 opentelemetry_sdk.workspace = true

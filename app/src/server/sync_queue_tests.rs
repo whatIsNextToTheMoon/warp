@@ -1823,3 +1823,37 @@ fn test_sync_queue_enum_dependency() {
         });
     })
 }
+
+#[test]
+fn local_only_restored_uploads_stay_queued() {
+    App::test((), |mut app| async move {
+        let _cloud = warp_core::cloud::disable_for_test();
+        initialize_app(&mut app);
+        let notebook = CloudNotebookModel {
+            title: "Saved locally".into(),
+            data: "keep this content".into(),
+            ai_document_id: None,
+            conversation_id: None,
+        };
+        let item = QueueItem::CreateObject {
+            object_type: ObjectType::Notebook,
+            owner: Owner::mock_current_user(),
+            id: ClientId::default(),
+            title: None,
+            serialized_model: Some(Arc::new(notebook.serialized())),
+            initial_folder_id: None,
+            entrypoint: Default::default(),
+            initiated_by: InitiatedBy::User,
+        };
+        let mut client = MockObjectClient::new();
+        client.expect_create_notebook().times(0);
+        let queue = create_sync_queue(&mut app, vec![item.clone()], client, true);
+
+        queue.read(&app, |queue, _| {
+            assert!(!queue.is_dequeueing());
+            assert_eq!(queue.queue.len(), 1);
+            assert_eq!(queue.queue[0].1, item);
+            assert!(queue.spawned_futures.is_empty());
+        });
+    });
+}

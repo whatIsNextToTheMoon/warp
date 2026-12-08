@@ -2291,6 +2291,10 @@ impl AISettings {
     }
 
     pub fn is_any_ai_enabled(&self, app: &AppContext) -> bool {
+        if !warp_core::cloud::is_enabled() {
+            return false;
+        }
+
         let is_anonymous_or_logged_out = AuthStateProvider::as_ref(app)
             .get()
             .is_anonymous_or_logged_out();
@@ -2321,6 +2325,9 @@ impl AISettings {
 
     pub fn default_session_mode(&self, app: &AppContext) -> DefaultSessionMode {
         let mode = *self.default_session_mode_internal.value();
+        if mode == DefaultSessionMode::CloudAgent && !warp_core::cloud::is_enabled() {
+            return DefaultSessionMode::Terminal;
+        }
         match mode {
             // Terminal and TabConfig don't require AI.
             DefaultSessionMode::Terminal | DefaultSessionMode::TabConfig => mode,

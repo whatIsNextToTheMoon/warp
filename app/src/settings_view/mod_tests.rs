@@ -1160,3 +1160,49 @@ fn category_header_with_trailing_element_and_no_subtitle_does_not_panic_flex_lay
         });
     });
 }
+
+#[test]
+fn local_only_navigation_keeps_cli_agents_and_editor() {
+    let mut nav = realistic_nav_items();
+    retain_local_nav_items(&mut nav);
+    let stops = build_nav_stops(&nav, |_| true);
+
+    assert_eq!(stops.len(), 2);
+    assert!(matches!(
+        stops[0],
+        NavStop::CollapsedUmbrella {
+            first_subpage: SettingsSection::ThirdPartyCLIAgents,
+            last_subpage: SettingsSection::ThirdPartyCLIAgents,
+            ..
+        }
+    ));
+    assert!(matches!(
+        stops[1],
+        NavStop::CollapsedUmbrella {
+            first_subpage: SettingsSection::EditorAndCodeReview,
+            last_subpage: SettingsSection::EditorAndCodeReview,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn local_only_cloud_deep_links_fall_back_to_appearance() {
+    let _cloud = warp_core::cloud::disable_for_test();
+    assert_eq!(
+        SettingsSection::Account.available_section(),
+        SettingsSection::Appearance
+    );
+    assert_eq!(
+        SettingsSection::WarpAgent.available_section(),
+        SettingsSection::Appearance
+    );
+    assert_eq!(
+        SettingsSection::CloudEnvironments.available_section(),
+        SettingsSection::Appearance
+    );
+    assert_eq!(
+        SettingsSection::ThirdPartyCLIAgents.available_section(),
+        SettingsSection::ThirdPartyCLIAgents
+    );
+}

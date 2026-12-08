@@ -218,6 +218,11 @@ impl AuthClient for AuthClientImpl {
         referral_code: Option<String>,
         anonymous_user_type: AnonymousUserType,
     ) -> Result<CreateAnonymousUserResult> {
+        anyhow::ensure!(
+            warp_core::cloud::is_enabled(),
+            "Warp cloud services are disabled in this build"
+        );
+
         let operation = CreateAnonymousUser::build(CreateAnonymousUserVariables {
             input: warp_graphql::mutations::create_anonymous_user::CreateAnonymousUserInput {
                 anonymous_user_type,

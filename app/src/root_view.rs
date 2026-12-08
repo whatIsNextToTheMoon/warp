@@ -1743,7 +1743,8 @@ impl RootView {
             workspace_setting,
         };
 
-        let auth_onboarding_state = if auth_state.is_logged_in() {
+        let auth_onboarding_state = if !warp_core::cloud::is_enabled() || auth_state.is_logged_in()
+        {
             AuthOnboardingState::Terminal(workspace_args.create_workspace(ctx))
         } else {
             cfg_if! {
@@ -1831,12 +1832,6 @@ impl RootView {
                     .update(ctx, |view, ctx| view.import_user(ctx));
             }
             _ => {}
-        }
-
-        if !auth_state.is_logged_in() && FeatureFlag::SkipFirebaseAnonymousUser.is_enabled() {
-            AuthManager::handle(ctx).update(ctx, |auth_manager, ctx| {
-                auth_manager.create_anonymous_user(None, ctx);
-            });
         }
 
         let autoupdate_handle = AutoupdateState::handle(ctx);
@@ -2760,6 +2755,10 @@ impl RootView {
     /// If onboarding stored a pending tutorial (because login was required first),
     /// start it now that the workspace exists.
     fn start_pending_tutorial(&mut self, ctx: &mut ViewContext<Self>) {
+        if !warp_core::cloud::is_enabled() {
+            return;
+        }
+
         let Some(tutorial) = self.pending_tutorial.take() else {
             return;
         };

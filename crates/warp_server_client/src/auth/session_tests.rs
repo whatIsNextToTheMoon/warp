@@ -802,3 +802,26 @@ fn refresh_result_does_not_overwrite_replaced_credentials() {
     assert!(event_receiver.try_recv().is_err());
     direct_request.assert();
 }
+
+#[test]
+fn local_only_refuses_cached_credentials_without_refreshing() {
+    let auth_state = Arc::new(AuthState::new_logged_out_for_test());
+    auth_state.set_credentials(Some(expired_firebase_credentials("old-refresh-token")));
+    let (session, events) = session_with_state(auth_state);
+    let _cloud = warp_core::cloud::disable_for_test();
+
+    assert!(block_on(session.get_or_refresh_access_token()).is_err());
+    assert!(events.try_recv().is_err());
+}
+
+#[test]
+fn local_only_rejects_new_api_key_authentication() {
+    let auth_state = Arc::new(AuthState::new_logged_out_for_test());
+    let (session, events) = session_with_state(auth_state);
+    let _cloud = warp_core::cloud::disable_for_test();
+
+    assert!(
+        block_on(session.exchange_credentials(LoginToken::ApiKey("ignored-key".into()))).is_err()
+    );
+    assert!(events.try_recv().is_err());
+}

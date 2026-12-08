@@ -1754,3 +1754,22 @@ fn test_offline_ui_change_does_not_update_hash_until_sync_succeeds() {
         );
     })
 }
+
+#[test]
+fn local_only_preferences_finish_loading_without_cloud() {
+    App::test(ASSETS, |mut app| async move {
+        let _cloud = warp_core::cloud::disable_for_test();
+        initialize_settings(&mut app);
+        let _manager = create_update_manager_struct(&mut app, Arc::new(MockObjectClient::new()));
+        let syncer = app.add_singleton_model(|ctx| {
+            CloudPreferencesSyncer::new(false, std::path::PathBuf::new(), true, ctx)
+        });
+        syncer.update(&mut app, |syncer, ctx| {
+            syncer.handle_user_fetched(Arc::new(AuthState::new_for_test()), ctx);
+            syncer.sync(ForceCloudToMatchLocal::Yes, ctx);
+            assert!(syncer.has_completed_initial_load());
+            assert!(!syncer.sync_enabled);
+        });
+        assert!(!SyncQueue::as_ref(&app).is_dequeueing());
+    });
+}

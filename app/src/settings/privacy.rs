@@ -243,10 +243,12 @@ impl PrivacySettings {
         // booleans.
         let warp_drive_privacy = WarpDrivePrivacySettings::as_ref(ctx);
         let is_telemetry_enabled = false;
-        let is_crash_reporting_enabled = *warp_drive_privacy.is_crash_reporting_enabled.value();
-        let is_cloud_conversation_storage_enabled = *warp_drive_privacy
-            .is_cloud_conversation_storage_enabled
-            .value();
+        let is_crash_reporting_enabled = warp_core::cloud::is_enabled()
+            && *warp_drive_privacy.is_crash_reporting_enabled.value();
+        let is_cloud_conversation_storage_enabled = warp_core::cloud::is_enabled()
+            && *warp_drive_privacy
+                .is_cloud_conversation_storage_enabled
+                .value();
 
         // Listen for changes to the cloud model and update ourselves when they happen.
         ctx.subscribe_to_model(
@@ -362,14 +364,18 @@ impl PrivacySettings {
     pub fn refresh_to_default(&mut self) {
         // TODO(zach): this seems incorrect - should we also update the values on disk?
         self.is_telemetry_enabled = false;
-        self.is_crash_reporting_enabled = true;
-        self.is_cloud_conversation_storage_enabled = true;
+        self.is_crash_reporting_enabled = warp_core::cloud::is_enabled();
+        self.is_cloud_conversation_storage_enabled = warp_core::cloud::is_enabled();
         self.is_telemetry_force_enabled = false;
         self.is_enterprise_secret_redaction_enabled = false;
     }
 
     /// Fetch the user's privacy settings from the server if any or update the server settings.
     pub fn fetch_or_update_settings(&self, ctx: &mut ModelContext<Self>) {
+        if !warp_core::cloud::is_enabled() {
+            return;
+        }
+
         let auth_client_clone = self.auth_client.clone();
         let _ = ctx.spawn(
             async move { auth_client_clone.get_user_settings().await },
@@ -492,6 +498,10 @@ impl PrivacySettings {
         new_value: bool,
         ctx: &mut ModelContext<PrivacySettings>,
     ) {
+        if !warp_core::cloud::is_enabled() {
+            return;
+        }
+
         let old_value = self.is_crash_reporting_enabled;
         if new_value != old_value {
             self.is_crash_reporting_enabled = new_value;
@@ -550,6 +560,10 @@ impl PrivacySettings {
         new_value: bool,
         ctx: &mut ModelContext<PrivacySettings>,
     ) {
+        if !warp_core::cloud::is_enabled() {
+            return;
+        }
+
         let old_value = self.is_cloud_conversation_storage_enabled;
         if new_value == old_value {
             return;

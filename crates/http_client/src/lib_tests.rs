@@ -219,3 +219,107 @@ fn request_carries_trace_link_header_on_warp_header_path() {
     let value = value.expect("trace-link header should be added on the warp-header path");
     assert!(value.starts_with("00-"), "unexpected header value: {value}");
 }
+
+#[test]
+fn local_only_http_rejects_cloud_before_request_hooks() {
+    let mut client = Client::new();
+    client.set_before_request_fn(Box::new(|_, _| panic!("cloud request reached send hook")));
+
+    let error = futures::executor::block_on(client.get("https://app.warp.dev/graphql/v2").send())
+        .err()
+        .expect("cloud request must be rejected locally");
+
+    assert!(error.is_builder(), "{error}");
+}
+
+#[test]
+fn local_only_sse_rejects_cloud_without_reconnecting() {
+    futures::executor::block_on(async {
+        let client = Client::new();
+        let mut events = client
+            .get("https://rtc.app.warp.dev/api/v1/agent/events")
+            .eventsource();
+        assert!(matches!(events.next().await,
+            Some(Err(reqwest_eventsource::Error::Transport(error))) if error.is_builder()));
+        assert!(events.next().await.is_none());
+    });
+}
+
+#[test]
+fn local_only_http_keeps_loopback_requests_working() {
+    let mut server = mockito::Server::new();
+    let request = server
+        .mock("GET", "/health")
+        .with_body("ready")
+        .expect(1)
+        .create();
+    let client = Client::from_client_builder(reqwest::Client::builder().no_proxy()).unwrap();
+
+    let response =
+        futures::executor::block_on(client.get(format!("{}/health", server.url())).send()).unwrap();
+    assert_eq!(response.status(), http::StatusCode::OK);
+    request.assert();
+}
+
+#[test]
+fn local_only_redirect_cannot_reach_warp() {
+    let mut server = mockito::Server::new();
+    let request = server
+        .mock("GET", "/redirect")
+        .with_status(302)
+        .with_header("location", "https://app.warp.dev/")
+        .expect(1)
+        .create();
+    let client = Client::from_client_builder(reqwest::Client::builder().no_proxy()).unwrap();
+
+    let error =
+        futures::executor::block_on(client.get(format!("{}/redirect", server.url())).send())
+            .err()
+            .expect("redirect to Warp must be rejected");
+    assert!(error.is_redirect(), "{error}");
+    request.assert();
+}
+
+#[test]
+fn local_only_redirect_keeps_unrelated_requests_working() {
+    let mut server = mockito::Server::new();
+    let redirect = server
+        .mock("GET", "/redirect")
+        .with_status(302)
+        .with_header("location", "/health")
+        .expect(1)
+        .create();
+    let destination = server
+        .mock("GET", "/health")
+        .with_body("ready")
+        .expect(1)
+        .create();
+    let client = Client::from_client_builder(reqwest::Client::builder().no_proxy()).unwrap();
+
+    let response =
+        futures::executor::block_on(client.get(format!("{}/redirect", server.url())).send())
+            .unwrap();
+    assert_eq!(response.status(), http::StatusCode::OK);
+    redirect.assert();
+    destination.assert();
+}
+
+#[test]
+fn local_only_url_filter_preserves_third_party_storage() {
+    assert!(
+        validate_request_url(
+            &reqwest::Url::parse("https://storage.googleapis.com/warp-asset-bucket/file").unwrap()
+        )
+        .is_err()
+    );
+    assert!(
+        validate_request_url(
+            &reqwest::Url::parse("https://storage.googleapis.com/unrelated-bucket/file").unwrap()
+        )
+        .is_ok()
+    );
+    assert!(
+        validate_request_url(&reqwest::Url::parse("https://api.openai.com/v1/responses").unwrap())
+            .is_ok()
+    );
+}

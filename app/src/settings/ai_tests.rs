@@ -1025,3 +1025,44 @@ fn ai_autodetection_setting_can_be_toggled_on_and_off() {
         });
     });
 }
+
+#[test]
+fn local_only_saved_cloud_mode_opens_a_terminal() {
+    App::test((), |mut app| async move {
+        let _cloud = warp_core::cloud::disable_for_test();
+        initialize_settings_for_tests(&mut app);
+        AISettings::handle(&app).update(&mut app, |settings, ctx| {
+            settings
+                .default_session_mode_internal
+                .set_value(DefaultSessionMode::CloudAgent, ctx)
+                .unwrap();
+            assert_eq!(
+                settings.default_session_mode(ctx),
+                DefaultSessionMode::Terminal
+            );
+            assert_eq!(
+                *settings.default_session_mode_internal.value(),
+                DefaultSessionMode::CloudAgent
+            );
+            assert!(!settings.is_any_ai_enabled(ctx));
+        });
+    });
+}
+
+#[test]
+fn local_only_saved_agent_mode_opens_a_terminal() {
+    App::test((), |mut app| async move {
+        let _cloud = warp_core::cloud::disable_for_test();
+        initialize_settings_for_tests(&mut app);
+        AISettings::handle(&app).update(&mut app, |settings, ctx| {
+            settings
+                .default_session_mode_internal
+                .set_value(DefaultSessionMode::Agent, ctx)
+                .unwrap();
+            assert_eq!(
+                settings.default_session_mode(ctx),
+                DefaultSessionMode::Terminal
+            );
+        });
+    });
+}

@@ -4524,3 +4524,32 @@ fn handle_event_batch_suppresses_sse_lifecycle_injection_while_preserving_status
         });
     }
 }
+
+#[test]
+fn local_only_restored_conversations_do_not_start_streams() {
+    App::test((), |mut app| async move {
+        let _cloud = warp_core::cloud::disable_for_test();
+        let history =
+            app.add_singleton_model(|_| BlocklistAIHistoryModel::new(vec![], vec![], &[]));
+        let mut conversation = AIConversation::new(false, false);
+        conversation.set_run_id("550e8400-e29b-41d4-a716-446655440500".into());
+        let id = conversation.id();
+        history.update(&mut app, |history, ctx| {
+            history.restore_conversations(warpui::EntityId::new(), vec![conversation], ctx);
+        });
+        let server_api = ServerApiProvider::new_for_test().get();
+        let streamer = app.add_singleton_model(|ctx| {
+            OrchestrationEventStreamer::new_with_clients_for_test(
+                Arc::new(MockAIClient::new()),
+                server_api,
+                ctx,
+            )
+        });
+        streamer.update(&mut app, |streamer, ctx| {
+            streamer.on_restored_conversations(vec![id], ctx);
+            streamer.reevaluate_eligibility(id, ctx);
+            assert!(streamer.streams.is_empty());
+        });
+        assert!(history.as_ref(&app).conversation(&id).is_some());
+    });
+}

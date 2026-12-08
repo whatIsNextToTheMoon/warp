@@ -1413,3 +1413,22 @@ fn conversation_server_token_assigned_skips_without_task_id() {
         );
     });
 }
+
+#[test]
+fn local_only_cli_tasks_do_not_upload_status() {
+    App::test((), |mut app| async move {
+        let _cloud = warp_core::cloud::disable_for_test();
+        app.add_singleton_model(|_| BlocklistAIHistoryModel::new(vec![], vec![], &[]));
+        register_cli_agent_sessions_model(&mut app);
+        let mut mock = MockAIClient::new();
+        mock.expect_update_agent_task().times(0);
+        let model = app.add_singleton_model(|ctx| {
+            LocalAgentTaskSyncModel::new_with_ai_client_for_test(Arc::new(mock), ctx)
+        });
+        let idle = model.update(&mut app, |model, ctx| {
+            model.on_prompt_submitted(fixed_task_id(), ctx);
+            model.wait_for_idle(fixed_task_id())
+        });
+        assert!(futures::FutureExt::now_or_never(idle).is_some());
+    });
+}

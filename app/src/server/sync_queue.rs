@@ -390,6 +390,10 @@ impl SyncQueue {
     }
 
     pub fn start_dequeueing(&mut self, ctx: &mut ModelContext<Self>) {
+        if !warp_core::cloud::is_enabled() {
+            return;
+        }
+
         self.should_dequeue = true;
         self.dequeue(ctx)
     }

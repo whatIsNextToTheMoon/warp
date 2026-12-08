@@ -118,6 +118,9 @@ impl AuthState {
     #[cfg_attr(target_family = "wasm", allow(dead_code))]
     pub fn initialize(ctx: &AppContext) -> Self {
         let state = Self::new(ctx);
+        if !warp_core::cloud::is_enabled() {
+            return state;
+        }
 
         if Self::should_use_test_user() {
             state.set_user(Some(User::test()));
@@ -171,6 +174,9 @@ impl AuthState {
     /// storage.
     pub fn initialize_for_credential_validation(ctx: &AppContext) -> Self {
         let state = Self::new(ctx);
+        if !warp_core::cloud::is_enabled() {
+            return state;
+        }
 
         if Self::should_use_test_user() {
             state.set_user(Some(User::test()));
@@ -193,6 +199,9 @@ impl AuthState {
 
     /// Determines the appropriate persistence action based on the current auth state.
     pub fn persist_action(&self) -> PersistAction {
+        if !warp_core::cloud::is_enabled() {
+            return PersistAction::DoNothing;
+        }
         let user = self.user.read().clone();
         let credentials = self.credentials.read().clone();
 
@@ -258,6 +267,9 @@ impl AuthState {
     /// side-effects are handled properly (e.g. notifying other models, persisting
     /// the user to secure storage, etc.).
     pub fn set_user(&self, user: Option<User>) {
+        if !warp_core::cloud::is_enabled() {
+            return;
+        }
         *self.user.write() = user;
     }
 
@@ -268,6 +280,9 @@ impl AuthState {
 
     /// Sets the credentials. Should only be called within the auth module.
     pub fn set_credentials(&self, credentials: Option<Credentials>) {
+        if !warp_core::cloud::is_enabled() {
+            return;
+        }
         *self.credentials.write() = credentials;
     }
 

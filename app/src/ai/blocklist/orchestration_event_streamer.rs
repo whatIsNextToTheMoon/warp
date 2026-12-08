@@ -1586,6 +1586,10 @@ impl OrchestrationEventStreamer {
         event: &BlocklistAIHistoryEvent,
         ctx: &mut ModelContext<Self>,
     ) {
+        if !warp_core::cloud::is_enabled() {
+            return;
+        }
+
         match event {
             BlocklistAIHistoryEvent::ConversationServerTokenAssigned {
                 conversation_id, ..
@@ -1974,6 +1978,10 @@ impl OrchestrationEventStreamer {
         conversation_ids: Vec<AIConversationId>,
         ctx: &mut ModelContext<Self>,
     ) {
+        if !warp_core::cloud::is_enabled() {
+            return;
+        }
+
         for conv_id in conversation_ids {
             if self.local_child_restoration_status(conv_id, ctx).is_some() {
                 self.reevaluate_eligibility(conv_id, ctx);
@@ -2355,6 +2363,10 @@ impl OrchestrationEventStreamer {
         conversation_id: AIConversationId,
         ctx: &mut ModelContext<Self>,
     ) {
+        if !warp_core::cloud::is_enabled() {
+            return;
+        }
+
         if self.reevaluate_local_child_restoration(conversation_id, ctx) {
             return;
         }

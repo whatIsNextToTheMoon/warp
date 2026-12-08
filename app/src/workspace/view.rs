@@ -10096,10 +10096,14 @@ impl Workspace {
             }
         }
 
+        if FeatureFlag::Changelog.is_enabled() {
+            items.push(
+                MenuItemFields::new("What's new")
+                    .with_on_select_action(WorkspaceAction::ViewLatestChangelog)
+                    .into_item(),
+            );
+        }
         items.extend([
-            MenuItemFields::new("What's new")
-                .with_on_select_action(WorkspaceAction::ViewLatestChangelog)
-                .into_item(),
             MenuItemFields::new("Settings")
                 .with_on_select_action(WorkspaceAction::ShowSettings)
                 .into_item(),
@@ -10121,6 +10125,10 @@ impl Workspace {
                 .with_on_select_action(WorkspaceAction::ViewLogs)
                 .into_item(),
         );
+
+        if !warp_core::cloud::is_enabled() {
+            return items;
+        }
 
         items.push(MenuItem::Separator);
 
@@ -14987,6 +14995,9 @@ impl Workspace {
     }
 
     fn open_require_login_modal(&mut self, variant: AuthViewVariant, ctx: &mut ViewContext<Self>) {
+        if !warp_core::cloud::is_enabled() {
+            return;
+        }
         self.require_login_modal.update(ctx, |modal, ctx| {
             modal.set_variant(ctx, variant);
         });
@@ -23982,6 +23993,9 @@ impl Workspace {
         entrypoint: AnonymousUserSignupEntrypoint,
         ctx: &mut ViewContext<Self>,
     ) {
+        if !warp_core::cloud::is_enabled() {
+            return;
+        }
         if self.auth_state.is_user_anonymous().unwrap_or_default() {
             // User has a Firebase anonymous account — use the linking flow.
             AuthManager::handle(ctx).update(ctx, |auth_manager, ctx| {

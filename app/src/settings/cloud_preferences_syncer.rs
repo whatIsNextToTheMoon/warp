@@ -99,7 +99,8 @@ pub fn initialize_cloud_preferences_syncer(
 
     // The settings surface decides whether this process participates in cloud
     // sync at all (e.g. the TUI keeps its config local).
-    let sync_enabled = settings::settings_mode().should_sync_to_cloud();
+    let sync_enabled =
+        warp_core::cloud::is_enabled() && settings::settings_mode().should_sync_to_cloud();
     CloudPreferencesSyncer::new(
         force_local_wins_on_startup,
         toml_file_path,
@@ -207,6 +208,7 @@ impl CloudPreferencesSyncer {
         sync_enabled: bool,
         ctx: &mut ModelContext<Self>,
     ) -> Self {
+        let sync_enabled = sync_enabled && warp_core::cloud::is_enabled();
         let mut me = Self::new_internal(
             ctx,
             Arc::new(DefaultClientIdProvider),
@@ -315,7 +317,7 @@ impl CloudPreferencesSyncer {
             update_tx,
             dirty_local_prefs: HashSet::new(),
             client_id_provider,
-            has_completed_initial_load: false,
+            has_completed_initial_load: !sync_enabled,
             force_local_wins_on_startup: false,
             toml_file_path,
             sync_enabled,

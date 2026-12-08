@@ -445,6 +445,10 @@ impl LocalAgentTaskSyncModel {
         update: LocalTaskUpdate,
         ctx: &mut ModelContext<Self>,
     ) {
+        if !warp_core::cloud::is_enabled() {
+            return;
+        }
+
         if let Some(update) = self.update_queue.enqueue(task_id, update) {
             self.send_update(task_id, update, ctx);
         }

@@ -50,9 +50,9 @@ jobs:
         uses: taiki-e/install-action@v2
         with:
           tool: nextest
-      - name: Run editor, terminal, and upstream merge regressions
+      - name: Run local-only, editor, terminal, and upstream merge regressions
         run: >-
-          xvfb-run -a cargo nextest run --locked --no-fail-fast -p warp -p warp_files -p warpui_core -p ui_components --lib
+          xvfb-run -a cargo nextest run --locked --no-fail-fast -p warp -p warp_files -p warpui_core -p ui_components -p warp_features -p http_client -p websocket -p warp_server_client --lib
           -E 'test(editor_file_reader::tests::) or test(symbol_pair) or test(test_autocomplete_symbols)
           or test(rejected_editor_content) or test(custom_title_preserves_live_spinner)
           or test(custom_title_does_not_stack_duplicate_spinner_frames)
@@ -65,7 +65,8 @@ jobs:
           or test(completion_sources_resolution_tests)
           or test(i18n::tests::)
           or test(lightbox::viewport::tests::)
-          or test(root_view::tests::test_sync_)'
+          or test(root_view::tests::test_sync_)
+          or test(local_only_)'
 
   arch_package:
     needs: regression_tests
@@ -97,6 +98,7 @@ jobs:
         run: |
           sudo apt-get update
           ./script/linux/install_build_deps
+          sudo apt-get install -y zsh xvfb xdotool strace dbus-x11 libegl1-mesa libgl1-mesa-dri
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
@@ -144,6 +146,7 @@ jobs:
         run: rm -rf target/release-lto/bundle/linux
 
       - name: Build Warp binary (OSS)
+        id: build
         env:
           RUSTC_WRAPPER: sccache
           SCCACHE_DIR: ${{ runner.temp }}/sccache
@@ -154,6 +157,23 @@ jobs:
           # producing AppImage/deb/rpm output. The Arch packaging action below
           # consumes that binary inside its makepkg container.
           ./script/linux/bundle -c oss --packages "" --release-tag "$GIT_RELEASE_TAG"
+
+      - name: Verify local-only release startup and network isolation
+        env:
+          WARP_LOCAL_SMOKE_DIR: ${{ runner.temp }}/warp-local-only-smoke
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: >-
+          xvfb-run -a dbus-run-session -- python3 script/linux/test_local_only_release.py
+          "${{ steps.build.outputs.executable_path }}"
+
+      - name: Upload local-only smoke diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: local-only-smoke-${{ github.sha }}
+          path: ${{ runner.temp }}/warp-local-only-smoke
+          retention-days: 3
+          if-no-files-found: ignore
 
       - name: Bundle Arch Linux package (OSS)
         uses: ./.github/actions/bundle_arch_package

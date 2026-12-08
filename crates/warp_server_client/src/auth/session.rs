@@ -239,6 +239,11 @@ impl AuthSession {
     }
 
     pub async fn get_or_refresh_access_token(&self) -> Result<AuthToken> {
+        anyhow::ensure!(
+            warp_core::cloud::is_enabled(),
+            "Warp cloud services are disabled in this build"
+        );
+
         if cfg!(feature = "skip_login") {
             bail!("skip_login enabled; failing all authenticated requests");
         }
@@ -385,6 +390,12 @@ impl AuthSession {
         &self,
         token: LoginToken,
     ) -> StdResult<Credentials, UserAuthenticationError> {
+        if !warp_core::cloud::is_enabled() {
+            return Err(UserAuthenticationError::Unexpected(anyhow::anyhow!(
+                "Warp cloud services are disabled in this build"
+            )));
+        }
+
         match token {
             LoginToken::Firebase(firebase_token) => {
                 let tokens = self

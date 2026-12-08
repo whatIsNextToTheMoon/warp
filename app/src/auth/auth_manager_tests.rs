@@ -377,3 +377,66 @@ fn test_anonymous_linking_url_falls_back_to_sign_in_when_reauth_needed() {
         });
     });
 }
+
+#[test]
+fn local_only_auth_does_not_restore_or_erase_secure_storage() {
+    use warp_server_auth::auth_state::{AuthState, PersistAction};
+    use warpui_extras::secure_storage::{self, SecureStorage};
+
+    struct UntouchedStorage;
+    impl SecureStorage for UntouchedStorage {
+        fn read_value(&self, _key: &str) -> Result<String, secure_storage::Error> {
+            panic!("local auth must not restore cloud credentials");
+        }
+        fn write_value(&self, _key: &str, _value: &str) -> Result<(), secure_storage::Error> {
+            panic!("local auth must not overwrite saved credentials");
+        }
+        fn remove_value(&self, _key: &str) -> Result<(), secure_storage::Error> {
+            panic!("local auth must not erase saved credentials");
+        }
+    }
+
+    App::test((), |mut app| async move {
+        let _cloud = warp_core::cloud::disable_for_test();
+        app.update(crate::settings::init_and_register_user_preferences);
+        app.add_singleton_model(|_| -> secure_storage::Model { Box::new(UntouchedStorage) });
+        let auth_state = Arc::new(AuthState::initialize(&app));
+        assert!(!auth_state.is_logged_in());
+        assert!(auth_state.credentials().is_none());
+        auth_state.set_user(Some(User::test()));
+        auth_state.set_credentials(Some(Credentials::Bearer("ignored-token".into())));
+        assert!(!auth_state.is_logged_in());
+        assert!(auth_state.credentials().is_none());
+        assert!(matches!(
+            auth_state.persist_action(),
+            PersistAction::DoNothing
+        ));
+
+        app.add_singleton_model(|_| ServerApiProvider::new_for_test());
+        app.add_singleton_model(|_| AuthStateProvider::new(auth_state));
+        app.add_singleton_model(AuthManager::new_for_test);
+        AuthManager::handle(&app).update(&mut app, |manager, ctx| manager.persist(ctx));
+    });
+}
+
+#[test]
+fn local_only_auth_never_creates_an_anonymous_user() {
+    App::test((), |mut app| async move {
+        let _cloud = warp_core::cloud::disable_for_test();
+        app.add_singleton_model(|_| ServerApiProvider::new_for_test());
+        app.add_singleton_model(|_| {
+            AuthStateProvider::new(Arc::new(
+                warp_server_auth::auth_state::AuthState::new_logged_out_for_test(),
+            ))
+        });
+        app.add_singleton_model(AuthManager::new_for_test);
+        AuthManager::handle(&app).update(&mut app, |manager, ctx| {
+            let mut client = MockAuthClient::new();
+            client.expect_create_anonymous_user().times(0);
+            manager.auth_client = Arc::new(client);
+            manager.create_anonymous_user(None, ctx);
+            assert!(!manager.auth_state.is_logged_in());
+            assert!(manager.auth_state.credentials().is_none());
+        });
+    });
+}

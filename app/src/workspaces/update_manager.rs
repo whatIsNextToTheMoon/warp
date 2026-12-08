@@ -146,6 +146,10 @@ impl TeamUpdateManager {
     /// Starts a periodic poll for workspace metadata changes, if there isn't already
     /// an existing poll queued up.
     pub fn start_polling_for_workspace_metadata_updates(&mut self, ctx: &mut ModelContext<Self>) {
+        if !warp_core::cloud::is_enabled() {
+            return;
+        }
+
         let is_online = NetworkStatus::as_ref(ctx).is_online();
         if !self.should_poll_for_workspace_metadata_updates && is_online {
             self.should_poll_for_workspace_metadata_updates = true;
@@ -165,7 +169,7 @@ impl TeamUpdateManager {
         ctx: &mut ModelContext<Self>,
     ) -> Receiver<Result<()>> {
         // Skip the refresh when logged out to avoid noisy auth errors.
-        if !AuthStateProvider::as_ref(ctx).get().is_logged_in() {
+        if !warp_core::cloud::is_enabled() || !AuthStateProvider::as_ref(ctx).get().is_logged_in() {
             let (tx, rx) = oneshot::channel::<Result<()>>();
             let _ = tx.send(Ok(()));
             return rx;
@@ -185,10 +189,9 @@ impl TeamUpdateManager {
         retry_policy: WorkspaceMetadataRetryPolicy,
         ctx: &mut ModelContext<Self>,
     ) -> impl Spawnable<Output = Result<()>> + use<> {
-        let team_client = AuthStateProvider::as_ref(ctx)
-            .get()
-            .is_logged_in()
-            .then(|| self.team_client.clone());
+        let team_client = (warp_core::cloud::is_enabled()
+            && AuthStateProvider::as_ref(ctx).get().is_logged_in())
+        .then(|| self.team_client.clone());
         let foreground = ctx.spawner();
 
         async move {
@@ -282,7 +285,7 @@ impl TeamUpdateManager {
 
         // Don't poll when the user is logged out to avoid spamming auth errors in the logs.
         // Polling will be restarted when the user logs in via `initiate_data_pollers`.
-        if !AuthStateProvider::as_ref(ctx).get().is_logged_in() {
+        if !warp_core::cloud::is_enabled() || !AuthStateProvider::as_ref(ctx).get().is_logged_in() {
             self.should_poll_for_workspace_metadata_updates = false;
             return;
         }

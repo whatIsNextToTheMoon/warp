@@ -232,6 +232,10 @@ impl Listener {
     }
 
     fn start_listener(&mut self, ctx: &mut ModelContext<Self>) {
+        if !warp_core::cloud::is_enabled() {
+            return;
+        }
+
         if !self.should_subscribe_to_updates {
             self.should_subscribe_to_updates = true;
             self.get_warp_drive_updates(ctx);
@@ -387,3 +391,7 @@ impl Entity for Listener {
 }
 
 impl SingletonEntity for Listener {}
+
+#[cfg(test)]
+#[path = "listener_tests.rs"]
+mod tests;

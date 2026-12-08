@@ -194,6 +194,17 @@ impl Client {
     }
 
     pub fn from_client_builder(client_builder: reqwest::ClientBuilder) -> reqwest::Result<Self> {
+        #[cfg(not(target_family = "wasm"))]
+        let client_builder =
+            client_builder.redirect(reqwest::redirect::Policy::custom(|attempt| {
+                if is_blocked_cloud_url(attempt.url()) {
+                    attempt.error("Warp cloud services are disabled in this build")
+                } else if attempt.previous().len() >= 10 {
+                    attempt.error("too many redirects")
+                } else {
+                    attempt.follow()
+                }
+            }));
         client_builder.build().map(|client| Self {
             wrapped: client,
             include_warp_headers: true,
@@ -410,6 +421,8 @@ impl Client {
             prevent_sleep_reason,
         } = request;
 
+        validate_request_url(request.url())?;
+
         if let Some(before_response_send_fn) = &self.before_request_sent {
             before_response_send_fn(&request, &serialized_payload);
         }
@@ -434,6 +447,21 @@ impl Client {
 
         Ok(Response(result))
     }
+}
+
+fn is_blocked_cloud_url(url: &reqwest::Url) -> bool {
+    warp_core::cloud::is_warp_host(url.host_str().unwrap_or_default())
+        || (!warp_core::cloud::is_enabled() && is_warp_server_origin(url))
+        || (url.host_str() == Some("storage.googleapis.com") && url.path().starts_with("/warp-"))
+}
+
+fn validate_request_url(url: &reqwest::Url) -> reqwest::Result<()> {
+    if is_blocked_cloud_url(url) {
+        // reqwest's error constructor is private. A hostless, non-network URI produces a builder
+        // error without DNS, proxy negotiation, request hooks, or any connection attempt.
+        return "warp-cloud-disabled:".into_url().map(|_| ());
+    }
+    Ok(())
 }
 
 /// Whether `url` has the origin of the Warp server or its RTC endpoint.
@@ -534,6 +562,16 @@ impl<'a> RequestBuilder<'a> {
     /// Sends the request to the endpoint, which is assumed to be a streaming server-sent-events
     /// endpoint, and returns a corresponding `EventSource`.
     pub fn eventsource(self) -> EventSourceStream {
+        if let Some(builder) = self.wrapped.try_clone() {
+            let validation = builder
+                .build()
+                .and_then(|request| validate_request_url(request.url()));
+            if let Err(error) = validation {
+                return Box::pin(futures::stream::once(future::ready(Err(
+                    reqwest_eventsource::Error::Transport(error),
+                ))));
+            }
+        }
         let prevent_sleep_reason = self.prevent_sleep_reason;
         cfg_if::cfg_if! {
             if #[cfg(target_family = "wasm")] {

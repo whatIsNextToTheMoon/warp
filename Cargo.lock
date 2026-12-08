@@ -6534,6 +6534,7 @@ dependencies = [
  "gloo",
  "http 1.4.0",
  "log",
+ "mockito",
  "oauth2",
  "opentelemetry",
  "opentelemetry_sdk",
@@ -16992,6 +16993,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "url",
+ "warp_features",
  "ws_stream_wasm",
 ]
 

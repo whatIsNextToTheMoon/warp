@@ -46,6 +46,9 @@ impl WarpDriveSettings {
     /// preference so Warp Drive appears automatically after signup, while the
     /// feature remains unavailable until then.
     pub fn is_warp_drive_available(app: &warpui::AppContext) -> bool {
+        if !warp_core::cloud::is_enabled() {
+            return false;
+        }
         use warpui::SingletonEntity as _;
         !FeatureFlag::SkipFirebaseAnonymousUser.is_enabled()
             || !warp_server_auth::auth_state::AuthStateProvider::as_ref(app)
