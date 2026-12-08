@@ -11,6 +11,8 @@ import subprocess
 import sys
 import time
 
+from test_terminal_image_isolation import verify_terminal_images
+
 
 def wait_for(predicate, process, description, timeout=45):
     deadline = time.monotonic() + timeout
@@ -66,7 +68,7 @@ def main():
     shell_ready = output / "shell-ready"
     command_result = output / "command-result"
     (output / "zsh" / ".zshrc").write_text(
-        "printf ready > " + shlex.quote(str(shell_ready)) + "\n"
+        "printf '%s\\n' $$ >> " + shlex.quote(str(shell_ready)) + "\n"
     )
     trace = output / "network.trace"
     with (output / "startup.log").open("w") as log:
@@ -87,6 +89,7 @@ def main():
             wait_for(command_result.exists, process, "the terminal command result")
             if command_result.read_text() != "local-only-ok":
                 raise RuntimeError("Terminal command produced unexpected output")
+            verify_terminal_images(process, output, shell_ready, wait_for)
             # Cover the startup background task window, including delayed pollers.
             deadline = time.monotonic() + 35
             while time.monotonic() < deadline:

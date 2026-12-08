@@ -66,7 +66,9 @@ jobs:
           or test(i18n::tests::)
           or test(lightbox::viewport::tests::)
           or test(root_view::tests::test_sync_)
-          or test(local_only_)'
+          or test(local_only_)
+          or test(terminal_image_)
+          or test(raw_asset_eviction_)'
 
   arch_package:
     needs: regression_tests
@@ -98,7 +100,7 @@ jobs:
         run: |
           sudo apt-get update
           ./script/linux/install_runtime_deps
-          sudo apt-get install -y zsh xvfb xdotool strace dbus-x11 libegl1-mesa libgl1-mesa-dri
+          sudo apt-get install -y zsh xvfb xdotool strace dbus-x11 python3-pil libegl1-mesa libgl1-mesa-dri
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
@@ -163,7 +165,7 @@ jobs:
           WARP_LOCAL_SMOKE_DIR: ${{ runner.temp }}/warp-local-only-smoke
           LIBGL_ALWAYS_SOFTWARE: "1"
         run: >-
-          xvfb-run -a dbus-run-session -- python3 script/linux/test_local_only_release.py
+          xvfb-run -a dbus-run-session -- /usr/bin/python3 script/linux/test_local_only_release.py
           "${{ steps.build.outputs.executable_path }}"
 
       - name: Upload local-only smoke diagnostics on failure

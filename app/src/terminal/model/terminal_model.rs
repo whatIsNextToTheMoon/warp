@@ -78,6 +78,7 @@ use crate::terminal::event::{
     TerminalMode,
 };
 pub use crate::terminal::history::HistoryEntry;
+use crate::terminal::image_cache::TerminalImageNamespace;
 use crate::terminal::model::bootstrap::BootstrapStage;
 use crate::terminal::model::session::SessionInfo;
 use crate::terminal::shared_session::ai_agent::encode_agent_response_event;
@@ -520,6 +521,7 @@ pub struct TerminalModel {
     notify_on_end_of_ssh_login: Option<SshLogin>,
 
     pub image_id_to_metadata: HashMap<u32, StoredImageMetadata>,
+    pub image_cache_namespace: TerminalImageNamespace,
 
     /// Next ID to use for images where the ID is not explicitly specified
     /// by the Kitty protocol
@@ -1124,6 +1126,7 @@ impl TerminalModel {
             notify_on_end_of_ssh_login: None,
             is_receiving_hook: IsReceivingHook::No,
             image_id_to_metadata: HashMap::new(),
+            image_cache_namespace: TerminalImageNamespace::default(),
             // Start mid-way through the u32 range to avoid collisions
             next_kitty_image_id: 2147483647,
             registered_session_ids: HashSet::new(),

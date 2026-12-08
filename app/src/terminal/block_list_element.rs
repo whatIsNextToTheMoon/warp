@@ -3847,6 +3847,7 @@ impl Element for BlockListElement {
             cell_size,
             use_ligature_rendering: self.use_ligature_rendering,
             hide_cursor_cell: self.hide_cursor_cell,
+            image_cache_namespace: model.image_cache_namespace,
         };
         let block_grid_params = BlockGridParams {
             grid_render_params,

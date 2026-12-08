@@ -1392,6 +1392,7 @@ impl SingleBlock {
                 None,
                 RespectDisplayedOutput::No,
                 &model.image_id_to_metadata,
+                model.image_cache_namespace,
                 None,
                 false, // hide_cursor_cell
                 ctx,
@@ -1449,6 +1450,7 @@ impl SingleBlock {
                 None,
                 RespectDisplayedOutput::No,
                 &model.image_id_to_metadata,
+                model.image_cache_namespace,
                 None,
                 false, // hide_cursor_cell
                 ctx,

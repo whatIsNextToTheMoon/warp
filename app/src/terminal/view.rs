@@ -210,6 +210,7 @@ use super::available_shells::AvailableShell;
 use super::block_list_viewport::FindMatchScrollLocation;
 use super::event::SshLoginStatus;
 use super::find::FindOptions;
+use super::image_cache::TerminalImageNamespace;
 use super::model::block::{
     BlockSection, BlocklistEnvVarMetadata, LONG_RUNNING_COMMAND_DURATION_MS,
 };
@@ -2424,6 +2425,7 @@ pub struct TerminalViewRenderContext {
     pub input_box_element_key: String,
     /// Unique view id for saving active cursor position.
     pub terminal_view_id: EntityId,
+    pub image_cache_namespace: TerminalImageNamespace,
     /// This map contains the IDs of sessions that were subshells as keys. Their corresponding
     /// values are the command that spawned the subshell, which is needed to paint the "flag"
     pub spawning_command_for_subshell_sessions: HashMap<SessionId, SubshellSource>,
@@ -4361,10 +4363,13 @@ impl TerminalView {
             .or_default();
 
         ctx.subscribe_to_model(&AssetCache::handle(ctx), |me, _, event, _| match event {
-            AssetCacheEvent::ImagesEvicted { image_ids } => {
+            AssetCacheEvent::RawAssetsEvicted { asset_ids } => {
                 let mut terminal_model = me.model.lock();
-                for &image_id in image_ids {
-                    terminal_model.remove_image_id_to_metadata_entry(image_id);
+                let namespace = terminal_model.image_cache_namespace;
+                for asset_id in asset_ids {
+                    if let Some(image_id) = namespace.image_id(asset_id) {
+                        terminal_model.remove_image_id_to_metadata_entry(image_id);
+                    }
                 }
             }
         });
@@ -14588,12 +14593,9 @@ impl TerminalView {
                 image_data,
                 image_protocol: _,
             } => {
+                let asset_id = self.model.lock().image_cache_namespace.asset_id(*image_id);
                 AssetCache::handle(ctx).update(ctx, |asset_cache, ctx| {
-                    asset_cache.insert_raw_asset_bytes::<ImageType>(
-                        image_id.to_string(),
-                        &image_data[..],
-                        ctx,
-                    );
+                    asset_cache.insert_raw_asset_bytes::<ImageType>(asset_id, &image_data[..], ctx);
                 });
                 ctx.notify();
             }
@@ -25785,6 +25787,7 @@ impl TerminalView {
             selected_blocks: self.selected_blocks.clone(),
             input_box_element_key: self.input.as_ref(app).save_position_id(),
             terminal_view_id: self.view_id,
+            image_cache_namespace: model.image_cache_namespace,
             spawning_command_for_subshell_sessions: self
                 .spawning_command_for_subshell_sessions(app),
             obfuscate_secrets: get_secret_obfuscation_mode(app),
@@ -31414,3 +31417,7 @@ mod tests;
 #[cfg(test)]
 #[path = "view/shell_replacement_tests.rs"]
 mod shell_replacement_tests;
+
+#[cfg(test)]
+#[path = "view/image_tests.rs"]
+mod image_tests;

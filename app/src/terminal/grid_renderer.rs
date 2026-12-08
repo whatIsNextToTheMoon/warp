@@ -43,6 +43,7 @@ use super::block_filter::{BLOCK_FILTER_DOTTED_LINE_DASH, BLOCK_FILTER_DOTTED_LIN
 use super::blockgrid_renderer::GridRenderParams;
 use crate::settings::EnforceMinimumContrast;
 use crate::terminal::grid_size_util::calculate_grid_baseline_position;
+use crate::terminal::image_cache::TerminalImageNamespace;
 use {crate::terminal::color, warp_terminal::SizeInfo};
 
 // The scale factor of the cursor relative to the cursor width.
@@ -344,6 +345,7 @@ pub fn render_grid<'a>(
     visible_cursor_shape: Option<CursorShape>,
     respect_displayed_output: RespectDisplayedOutput,
     image_metadata: &HashMap<u32, StoredImageMetadata>,
+    image_cache_namespace: TerminalImageNamespace,
     bg_color_sampler: Option<&mut ColorSampler>,
     hide_cursor_cell: bool,
     ctx: &mut PaintContext,
@@ -382,6 +384,7 @@ pub fn render_grid<'a>(
                 hovered_secret,
                 visible_cursor_shape,
                 image_metadata,
+                image_cache_namespace,
                 bg_color_sampler,
                 hide_cursor_cell,
                 ctx,
@@ -415,6 +418,7 @@ pub fn render_grid<'a>(
                 hovered_secret,
                 visible_cursor_shape,
                 image_metadata,
+                image_cache_namespace,
                 bg_color_sampler,
                 hide_cursor_cell,
                 ctx,
@@ -450,6 +454,7 @@ pub fn render_grid<'a>(
                 hovered_secret,
                 visible_cursor_shape,
                 image_metadata,
+                image_cache_namespace,
                 bg_color_sampler,
                 hide_cursor_cell,
                 ctx,
@@ -484,6 +489,7 @@ pub fn render_grid<'a>(
                 hovered_secret,
                 visible_cursor_shape,
                 image_metadata,
+                image_cache_namespace,
                 bg_color_sampler,
                 hide_cursor_cell,
                 ctx,
@@ -522,6 +528,7 @@ fn render_grid_without_ligatures<'a>(
     hovered_secret: Option<SecretHandle>,
     visible_cursor_shape: Option<CursorShape>,
     image_metadata: &HashMap<u32, StoredImageMetadata>,
+    image_cache_namespace: TerminalImageNamespace,
     mut bg_color_sampler: Option<&mut ColorSampler>,
     hide_cursor_cell: bool,
     ctx: &mut PaintContext,
@@ -612,6 +619,7 @@ fn render_grid_without_ligatures<'a>(
 
                 render_image(
                     image_placement.image_id,
+                    image_cache_namespace,
                     image_metadata,
                     image_placement_data,
                     grid_origin,
@@ -640,6 +648,7 @@ fn render_grid_without_ligatures<'a>(
 
                     render_image(
                         image_placement.image_id,
+                        image_cache_namespace,
                         image_metadata,
                         image_placement_data,
                         grid_origin,
@@ -1046,6 +1055,7 @@ fn render_grid_with_ligatures<'a>(
     hovered_secret: Option<SecretHandle>,
     visible_cursor_shape: Option<CursorShape>,
     image_metadata: &HashMap<u32, StoredImageMetadata>,
+    image_cache_namespace: TerminalImageNamespace,
     mut bg_color_sampler: Option<&mut ColorSampler>,
     hide_cursor_cell: bool,
     ctx: &mut PaintContext,
@@ -1132,6 +1142,7 @@ fn render_grid_with_ligatures<'a>(
 
                 render_image(
                     image_placement.image_id,
+                    image_cache_namespace,
                     image_metadata,
                     image_placement_data,
                     grid_origin,
@@ -1160,6 +1171,7 @@ fn render_grid_with_ligatures<'a>(
 
                     render_image(
                         image_placement.image_id,
+                        image_cache_namespace,
                         image_metadata,
                         image_placement_data,
                         grid_origin,
@@ -1903,6 +1915,7 @@ fn render_glyph_svg(
 #[allow(clippy::too_many_arguments)]
 fn render_image(
     image_id: u32,
+    image_cache_namespace: TerminalImageNamespace,
     image_metadata: &StoredImageMetadata,
     image_placement_data: &ImagePlacementData,
     grid_origin: Vector2F,
@@ -1914,9 +1927,7 @@ fn render_image(
 
     let asset_cache = AssetCache::as_ref(app);
     let image = ImageCache::as_ref(app).image(
-        AssetSource::Raw {
-            id: image_id.to_string(),
-        },
+        image_cache_namespace.asset_source(image_id),
         bounds,
         if image_metadata.preserve_aspect_ratio() {
             FitType::Contain

@@ -165,3 +165,53 @@ fn evicts_oldest_versioned_local_file_assets_over_limit() {
         Some(AssetStateInternal::Loaded { .. })
     ));
 }
+
+#[test]
+fn raw_asset_eviction_preserves_non_numeric_ids_in_notifications() {
+    use super::{Asset, AssetCacheEvent};
+    use crate::{App, Entity, SingletonEntity};
+
+    struct OversizedAsset;
+    impl Asset for OversizedAsset {
+        fn try_from_bytes(_: &[u8]) -> anyhow::Result<Self> {
+            Ok(Self)
+        }
+        fn size_in_bytes(&self) -> usize {
+            AssetCache::MAX_RAW_ASSET_SIZE + 1
+        }
+    }
+    struct Observer(Vec<String>);
+    impl Entity for Observer {
+        type Event = ();
+    }
+
+    App::test((), |mut app| async move {
+        let cache = AssetCache::handle(&app);
+        let observer = app.add_model(|ctx| {
+            ctx.subscribe_to_model(&cache, |observer: &mut Observer, _, event, _| {
+                let AssetCacheEvent::RawAssetsEvicted { asset_ids } = event;
+                observer.0.extend_from_slice(asset_ids);
+            });
+            Observer(Vec::new())
+        });
+
+        cache.update(&mut app, |cache, ctx| {
+            cache.insert_raw_asset_bytes::<OversizedAsset>(
+                "terminal-image:owner:42".into(),
+                b"",
+                ctx,
+            );
+            assert!(matches!(
+                cache.load_asset::<OversizedAsset>(AssetSource::Raw {
+                    id: "terminal-image:owner:42".into()
+                }),
+                super::AssetState::Evicted
+            ));
+            assert_eq!(cache.get_total_raw_asset_size(), 0);
+        });
+
+        observer.read(&app, |observer, _| {
+            assert_eq!(observer.0, ["terminal-image:owner:42"])
+        });
+    });
+}

@@ -17,6 +17,7 @@ use warpui::{AppContext, Element, EntityId, PaintContext};
 
 use crate::settings::EnforceMinimumContrast;
 use crate::terminal::grid_renderer::{CellGlyphCache, render_cursor, render_grid};
+use crate::terminal::image_cache::TerminalImageNamespace;
 use crate::terminal::{SizeInfo, color};
 
 pub struct GridRenderParams {
@@ -35,6 +36,7 @@ pub struct GridRenderParams {
     /// (SHOW_CURSOR on), the `draw_cursor` call and cursor contrast colouring
     /// are suppressed instead.
     pub hide_cursor_cell: bool,
+    pub image_cache_namespace: TerminalImageNamespace,
 }
 
 pub struct BlockGridParams {
@@ -158,6 +160,7 @@ impl BlockGridRenderer for BlockGrid {
             visible_cursor_shape,
             RespectDisplayedOutput::Yes,
             image_metadata,
+            block_grid_params.grid_render_params.image_cache_namespace,
             None,
             block_grid_params.grid_render_params.hide_cursor_cell,
             ctx,
