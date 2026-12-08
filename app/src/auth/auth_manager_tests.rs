@@ -400,7 +400,7 @@ fn local_only_auth_does_not_restore_or_erase_secure_storage() {
         let _cloud = warp_core::cloud::disable_for_test();
         app.update(crate::settings::init_and_register_user_preferences);
         app.add_singleton_model(|_| -> secure_storage::Model { Box::new(UntouchedStorage) });
-        let auth_state = Arc::new(AuthState::initialize(&app));
+        let auth_state = app.update(|ctx| Arc::new(AuthState::initialize(ctx)));
         assert!(!auth_state.is_logged_in());
         assert!(auth_state.credentials().is_none());
         auth_state.set_user(Some(User::test()));
@@ -410,7 +410,7 @@ fn local_only_auth_does_not_restore_or_erase_secure_storage() {
             "ignored-user".into(),
             "local@example.invalid".into(),
         );
-        assert!(auth_state.user().is_none());
+        assert!(auth_state.user_id().is_none());
         assert!(!auth_state.is_logged_in());
         assert!(auth_state.credentials().is_none());
         assert!(matches!(

@@ -1770,6 +1770,6 @@ fn local_only_preferences_finish_loading_without_cloud() {
             assert!(syncer.has_completed_initial_load());
             assert!(!syncer.sync_enabled);
         });
-        assert!(!SyncQueue::as_ref(&app).is_dequeueing());
+        app.update(|ctx| assert!(!SyncQueue::as_ref(ctx).is_dequeueing()));
     });
 }
