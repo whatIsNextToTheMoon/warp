@@ -94,10 +94,10 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Install Linux build dependencies
+      - name: Install Linux build and runtime dependencies
         run: |
           sudo apt-get update
-          ./script/linux/install_build_deps
+          ./script/linux/install_runtime_deps
           sudo apt-get install -y zsh xvfb xdotool strace dbus-x11 libegl1-mesa libgl1-mesa-dri
 
       - name: Cache cargo
