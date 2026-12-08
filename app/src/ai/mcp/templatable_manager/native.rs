@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use ::settings::Setting as _;
 use async_compat::CompatExt as _;

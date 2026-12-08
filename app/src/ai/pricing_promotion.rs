@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 use serde_json::{Value, json};
 use strum_macros::{EnumDiscriminants, EnumIter};
+use warp_core::channel::{Channel, ChannelState};
 use warp_core::send_telemetry_from_ctx;
 use warp_core::telemetry::{EnablementState, TelemetryEvent, TelemetryEventDesc};
 use warp_core::user_preferences::GetUserPreferences;
@@ -67,11 +68,7 @@ impl PricingPromotionState {
         surface: PricingPromotionSurface,
         app: &AppContext,
     ) -> Option<String> {
-        if matches!(
-            crate::channel::ChannelState::channel(),
-            crate::channel::Channel::Oss
-        ) || self.is_dismissed(surface)
-        {
+        if matches!(ChannelState::channel(), Channel::Oss) || self.is_dismissed(surface) {
             return None;
         }
         PricingInfoModel::as_ref(app)

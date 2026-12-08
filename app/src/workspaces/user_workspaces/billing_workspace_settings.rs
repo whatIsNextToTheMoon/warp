@@ -3,7 +3,7 @@
 //! [`crate::workspaces::user_workspaces::team_workspace_settings`] for the workspace-vs-team
 //! two-layer model and the team-scoped policies that layer on top.
 
-use warp_core::channel::ChannelState;
+use warp_core::channel::{Channel, ChannelState};
 use warp_features::FeatureFlag;
 use warp_server_auth::auth_state::AuthStateProvider;
 use warpui::{AppContext, SingletonEntity};
@@ -167,11 +167,7 @@ impl UserWorkspaces {
     /// For solo users (no workspace), this is controlled by the `SoloUserByok` feature flag.
     /// Anonymous or logged-out users are not allowed to use BYO API keys.
     pub fn is_byo_api_key_enabled(&self, app: &AppContext) -> bool {
-        if matches!(
-            crate::channel::ChannelState::channel(),
-            crate::channel::Channel::Oss
-        ) && self.current_workspace().is_none()
-        {
+        if matches!(ChannelState::channel(), Channel::Oss) && self.current_workspace().is_none() {
             return true;
         }
         if AuthStateProvider::as_ref(app)
@@ -189,11 +185,7 @@ impl UserWorkspaces {
     /// Anonymous or logged-out users are not allowed to use custom inference.
     /// Controlled by the BYO_ENDPOINT billing policy.
     pub fn is_byo_endpoint_enabled(&self, app: &AppContext) -> bool {
-        if matches!(
-            crate::channel::ChannelState::channel(),
-            crate::channel::Channel::Oss
-        ) && self.current_workspace().is_none()
-        {
+        if matches!(ChannelState::channel(), Channel::Oss) && self.current_workspace().is_none() {
             return true;
         }
         if AuthStateProvider::as_ref(app)
