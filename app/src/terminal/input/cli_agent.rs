@@ -152,7 +152,10 @@ impl Input {
         let theme_background = theme.background();
 
         let terminal_model = self.model.lock();
-        inferred_alt_screen_background(&terminal_model, self.cli_agent(app))
+        let cli_agent = CLIAgentSessionsModel::as_ref(app)
+            .session(self.terminal_view_id)
+            .map(|session| session.agent);
+        inferred_alt_screen_background(&terminal_model, cli_agent)
             .map(Into::into)
             .unwrap_or_else(|| theme_background.blend(&theme.surface_overlay_1()))
     }
