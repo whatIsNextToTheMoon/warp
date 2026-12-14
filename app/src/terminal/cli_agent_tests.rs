@@ -837,3 +837,10 @@ fn test_warp_tui_variant_properties() {
         CLIAgent::WarpTui
     );
 }
+
+#[test]
+fn test_alt_screen_background_inference_skips_codex() {
+    assert!(!CLIAgent::Codex.should_infer_alt_screen_background());
+    assert!(CLIAgent::Claude.should_infer_alt_screen_background());
+    assert!(CLIAgent::OpenCode.should_infer_alt_screen_background());
+}

@@ -21,6 +21,7 @@ use super::{
 };
 use crate::context_chips::spacing;
 use crate::editor::{EnterAction, EnterSettings, TextColors};
+use crate::terminal::cli_agent::inferred_alt_screen_background;
 use crate::terminal::cli_agent_sessions::CLIAgentSessionsModel;
 use crate::terminal::should_right_click_paste;
 use crate::terminal::view::TerminalAction;
@@ -151,10 +152,7 @@ impl Input {
         let theme_background = theme.background();
 
         let terminal_model = self.model.lock();
-        terminal_model
-            .is_alt_screen_active()
-            .then(|| terminal_model.alt_screen().inferred_bg_color())
-            .flatten()
+        inferred_alt_screen_background(&terminal_model, self.cli_agent(app))
             .map(Into::into)
             .unwrap_or_else(|| theme_background.blend(&theme.surface_overlay_1()))
     }

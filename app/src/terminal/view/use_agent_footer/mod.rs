@@ -48,7 +48,7 @@ use warpui::{
 };
 
 use super::{
-    should_debug_codex_alt_screen, RichContentInsertionPosition, TerminalAction, TerminalView,
+    RichContentInsertionPosition, TerminalAction, TerminalView, should_debug_codex_alt_screen,
 };
 use crate::ai::blocklist::block::cli_controller::CLISubagentEvent;
 use crate::cmd_or_ctrl_shift;
@@ -60,6 +60,7 @@ use crate::settings::{
 };
 pub use crate::terminal::CLIAgent;
 use crate::terminal::TerminalModel;
+use crate::terminal::cli_agent::inferred_alt_screen_background;
 use crate::terminal::cli_agent_sessions::CLIAgentRichInputCloseReason;
 use crate::terminal::model_events::{ModelEvent, ModelEventDispatcher};
 use crate::view_components::action_button::{
@@ -1460,8 +1461,7 @@ impl View for UseAgentToolbar {
             // the horizontal padding area as well, preventing a visible color mismatch
             // between the padding and the footer content.
             let terminal_model = self.terminal_model.lock();
-            if terminal_model.is_alt_screen_active()
-                && let Some(bg_color) = terminal_model.alt_screen().inferred_bg_color()
+            if let Some(bg_color) = inferred_alt_screen_background(&terminal_model, Some(cli_agent))
             {
                 container = container.with_background(bg_color);
             }

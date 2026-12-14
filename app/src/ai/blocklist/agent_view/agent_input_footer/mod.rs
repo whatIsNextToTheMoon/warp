@@ -87,6 +87,7 @@ use crate::settings::{
     PrivacySettingsChangedEvent,
 };
 use crate::settings_view::SettingsSection;
+use crate::terminal::cli_agent::inferred_alt_screen_background;
 #[cfg(not(target_family = "wasm"))]
 use crate::terminal::cli_agent_sessions::plugin_manager::{
     CliAgentPluginManager, PluginInstallError, PluginModalKind, compare_versions,
@@ -1683,14 +1684,9 @@ impl AgentInputFooter {
             cloud_routing_indicator,
         ) = {
             let terminal_model = self.terminal_model.lock();
-            let background_color = if terminal_model.is_alt_screen_active() {
-                terminal_model
-                    .alt_screen()
-                    .inferred_bg_color()
-                    .unwrap_or_else(|| appearance.theme().surface_1().into_solid())
-            } else {
-                appearance.theme().surface_1().into_solid()
-            };
+            let background_color =
+                inferred_alt_screen_background(&terminal_model, self.cli_agent(app))
+                    .unwrap_or_else(|| appearance.theme().surface_1().into_solid());
             let shared_status = terminal_model.shared_session_status().clone();
             let is_conversation_transcript_context =
                 is_conversation_transcript_context(self.terminal_view_id, &terminal_model, app);
