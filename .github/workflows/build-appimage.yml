@@ -52,7 +52,7 @@ jobs:
           tool: nextest
       - name: Run local-only, editor, terminal, and upstream merge regressions
         run: >-
-          xvfb-run -a cargo nextest run --locked --no-fail-fast -p warp -p warp_files -p warpui_core -p ui_components -p warp_features -p http_client -p websocket -p warp_server_client --lib
+          xvfb-run -a cargo nextest run --locked --no-fail-fast -p warp -p warp_terminal -p warp_files -p warpui_core -p ui_components -p warp_features -p http_client -p websocket -p warp_server_client --lib
           -E 'test(editor_file_reader::tests::) or test(symbol_pair) or test(test_autocomplete_symbols)
           or test(rejected_editor_content) or test(custom_title_preserves_live_spinner)
           or test(custom_title_does_not_stack_duplicate_spinner_frames)
@@ -69,6 +69,7 @@ jobs:
           or test(local_only_)
           or test(terminal_image_)
           or test(divider_drag_)
+          or test(codex_status_)
           or test(test_reset_pane_sizes)
           or test(raw_asset_eviction_)'
 

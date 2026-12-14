@@ -286,6 +286,7 @@ impl ModelEventDispatcher {
                 block_id,
                 is_tagged_in,
             },
+            Event::CodexStatus { block_id, status } => ModelEvent::CodexStatus { block_id, status },
             Event::PluggableNotification { title, body } => {
                 ModelEvent::PluggableNotification { title, body }
             }
@@ -469,6 +470,10 @@ pub enum ModelEvent {
     AgentTaggedInChanged {
         block_id: BlockId,
         is_tagged_in: bool,
+    },
+    CodexStatus {
+        block_id: BlockId,
+        status: ansi::CodexStatus,
     },
     /// A pluggable notification triggered via OSC 9 or OSC 777 escape sequences.
     PluggableNotification {

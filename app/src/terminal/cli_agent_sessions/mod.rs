@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use event::{CLIAgentEvent, CLIAgentEventSource, CLIAgentEventType};
 use warp_core::execution_mode::AppExecutionMode;
+use warp_terminal::model::ansi::CodexStatus;
 use warpui::r#async::SpawnedFutureHandle;
 use warpui::{Entity, EntityId, ModelContext, ModelHandle, SingletonEntity};
 
@@ -394,6 +395,7 @@ struct CtrlCCancelState {
 /// Singleton model that tracks pane-scoped CLI agent state and plugin-enriched session context.
 pub struct CLIAgentSessionsModel {
     sessions: HashMap<EntityId, CLIAgentSession>,
+    codex_status: HashMap<EntityId, CodexStatus>,
     /// Tracks (agent, remote_host) pairs where an auto plugin operation (install or update) has failed.
     /// Shared across all views so failure in one tab is reflected everywhere.
     plugin_auto_failures: HashSet<(CLIAgent, Option<String>)>,
@@ -414,6 +416,7 @@ impl CLIAgentSessionsModel {
     pub fn new() -> Self {
         Self {
             sessions: HashMap::new(),
+            codex_status: HashMap::new(),
             plugin_auto_failures: HashSet::new(),
             ctrl_c_cancel_state: HashMap::new(),
             next_ctrl_c_token: 0,
@@ -498,6 +501,7 @@ impl CLIAgentSessionsModel {
     }
 
     pub fn remove_session(&mut self, terminal_view_id: EntityId, ctx: &mut ModelContext<Self>) {
+        self.codex_status.remove(&terminal_view_id);
         self.abort_pending_cancel(terminal_view_id);
         self.ctrl_c_cancel_state.remove(&terminal_view_id);
         if let Some(session) = self.sessions.remove(&terminal_view_id) {
@@ -506,6 +510,76 @@ impl CLIAgentSessionsModel {
                 agent: session.agent,
             });
         }
+    }
+
+    pub(crate) fn codex_status(&self, id: EntityId) -> Option<CodexStatus> {
+        self.codex_status.get(&id).copied()
+    }
+
+    pub(crate) fn update_codex_status(
+        &mut self,
+        id: EntityId,
+        status: CodexStatus,
+        ctx: &mut ModelContext<Self>,
+    ) {
+        let Some(session) = self
+            .sessions
+            .get_mut(&id)
+            .filter(|s| s.agent == CLIAgent::Codex)
+        else {
+            return;
+        };
+        let previous = self.codex_status.insert(id, status);
+        if previous == Some(status)
+            || status == CodexStatus::Clear
+            || (status == CodexStatus::Idle
+                && !matches!(previous, Some(CodexStatus::Working | CodexStatus::Blocked)))
+        {
+            return;
+        }
+        let next = match status {
+            CodexStatus::Working => CLIAgentSessionStatus::InProgress,
+            CodexStatus::Error => CLIAgentSessionStatus::Failed {
+                error_type: None,
+                message: None,
+            },
+            CodexStatus::Done => CLIAgentSessionStatus::Success,
+            CodexStatus::Idle => CLIAgentSessionStatus::Cancelled,
+            CodexStatus::Blocked => CLIAgentSessionStatus::Blocked {
+                message: None,
+                source: BlockedSource::NeedsInput,
+            },
+            CodexStatus::Clear => return,
+        };
+        if session.status == next
+            || matches!(
+                (&session.status, &next),
+                (
+                    CLIAgentSessionStatus::Failed { .. },
+                    CLIAgentSessionStatus::Failed { .. }
+                ) | (
+                    CLIAgentSessionStatus::Blocked { .. },
+                    CLIAgentSessionStatus::Blocked { .. }
+                )
+            )
+        {
+            return;
+        }
+        session.status = next.clone();
+        session.clear_permission_scoped_state();
+        if status == CodexStatus::Working && !session.received_rich_notification {
+            session.session_context.query = None;
+            session.session_context.response = None;
+        }
+        let session_context = Box::new(session.session_context.clone());
+        self.abort_pending_cancel(id);
+        ctx.emit(CLIAgentSessionsModelEvent::StatusChanged {
+            terminal_view_id: id,
+            agent: CLIAgent::Codex,
+            status: next,
+            is_prompt_submit: false,
+            session_context,
+        });
     }
 
     /// Updates the session's status and context from a parsed CLI agent event.
@@ -552,6 +626,23 @@ impl CLIAgentSessionsModel {
         }
 
         let event_type = &event.event;
+        if session.agent == CLIAgent::Codex {
+            // A plain OSC 9 can also be a request for permission or an error message.
+            if event.source == CLIAgentEventSource::CodexOsc9Fallback
+                && self.codex_status.contains_key(&terminal_view_id)
+            {
+                return;
+            }
+            if matches!(event_type, CLIAgentEventType::PromptSubmit) {
+                self.codex_status.remove(&terminal_view_id);
+            }
+            if matches!((&session.status, event_type),
+                (CLIAgentSessionStatus::Failed { .. }, CLIAgentEventType::StopFailure | CLIAgentEventType::Stop) |
+                (CLIAgentSessionStatus::Success, CLIAgentEventType::Stop) if self.codex_status.contains_key(&terminal_view_id))
+            {
+                return;
+            }
+        }
         // Interactive clients keep ignoring this event: only an unattended run has no one to
         // answer the prompt.
         let new_status = if matches!(event.event, CLIAgentEventType::NeedsInput)
@@ -792,6 +883,7 @@ impl CLIAgentSessionsModel {
         ctx: &mut ModelContext<Self>,
     ) {
         let agent = session.agent;
+        self.codex_status.remove(&terminal_view_id);
         // Close any open rich input before replacing, so subscribers can
         // restore input config before the session ends.
         self.close_input(terminal_view_id, false, ctx);

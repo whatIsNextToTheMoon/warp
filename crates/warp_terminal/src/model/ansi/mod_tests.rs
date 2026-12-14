@@ -25,6 +25,7 @@ struct MockHandler {
     identity_reported: bool,
     d_proto_hooks: Vec<DProtoHook>,
     pluggable_notifications: Vec<(Option<String>, String)>,
+    codex_statuses: Vec<CodexStatus>,
     hyperlink_events: Vec<Option<Hyperlink>>,
     cwd_updates: Vec<String>,
     registered_session_ids: HashSet<SessionId>,
@@ -35,6 +36,10 @@ struct MockHandler {
 }
 
 impl Handler for MockHandler {
+    fn codex_status(&mut self, status: CodexStatus) {
+        self.codex_statuses.push(status);
+    }
+
     fn is_registered_session(&self, session_id: SessionId) -> bool {
         self.registered_session_ids.contains(&session_id)
     }
@@ -303,6 +308,7 @@ impl Default for MockHandler {
             identity_reported: false,
             d_proto_hooks: Vec::new(),
             pluggable_notifications: Vec::new(),
+            codex_statuses: Vec::new(),
             hyperlink_events: Vec::new(),
             cwd_updates: Vec::new(),
             registered_session_ids: HashSet::new(),
@@ -1237,6 +1243,34 @@ fn parse_osc9_numeric_subcommand_ignored() {
             String::from_utf8_lossy(subcommand)
         );
     }
+}
+
+#[test]
+fn codex_status_only_tracks_root_records() {
+    let mut data = Vec::new();
+    for record in [
+        "state=working:app=codex",
+        "state=blocked:app=codex:kind=auth",
+        "state=error:app=codex:id=startup/trust",
+        "state=clear:id=startup/trust",
+        "state=error:app=other",
+        "state=error",
+        "state=error:app=codex:state=working",
+        "state=retry:app=codex",
+        "app=codex:state=error",
+        "state=idle:app=codex",
+        "state=done:app=codex",
+        "state=clear",
+    ] {
+        data.extend_from_slice(format!("\x1b]7501;{record}\x1b\\").as_bytes());
+    }
+    let (_, handler) = parse_bytes(&data);
+    use CodexStatus::*;
+    assert_eq!(
+        handler.codex_statuses,
+        [Working, Blocked, Error, Idle, Done, Clear]
+    );
+    assert!(handler.pluggable_notifications.is_empty());
 }
 
 #[test]

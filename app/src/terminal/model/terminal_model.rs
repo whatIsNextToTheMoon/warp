@@ -3792,6 +3792,15 @@ impl ansi::Handler for TerminalModel {
         delegate!(self.handle_completed_kitty_action(action, &mut self.image_id_to_metadata))
     }
 
+    fn codex_status(&mut self, status: ansi::CodexStatus) {
+        if self.block_list.active_block().is_executing() {
+            self.event_proxy.send_app_event(Event::CodexStatus {
+                block_id: self.active_block_id().clone(),
+                status,
+            });
+        }
+    }
+
     fn pluggable_notification(&mut self, title: Option<String>, body: String) {
         if FeatureFlag::PluggableNotifications.is_enabled() {
             self.event_proxy

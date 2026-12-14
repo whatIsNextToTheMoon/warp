@@ -41,6 +41,42 @@ use crate::model::index::VisibleRow;
 use crate::model::iterm_image::parse_iterm_image_metadata;
 use crate::model::{KeyboardModes, KeyboardModesApplyBehavior};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodexStatus {
+    Idle,
+    Working,
+    Blocked,
+    Done,
+    Error,
+    Clear,
+}
+
+impl CodexStatus {
+    fn parse(record: &[u8]) -> Option<Self> {
+        let mut app = None;
+        let mut state = None;
+        for field in str::from_utf8(record).ok()?.split(':') {
+            let (key, value) = field.split_once('=')?;
+            match key {
+                "app" if app.is_none() => app = Some(value),
+                "state" if state.is_none() => state = Some(value),
+                // Dialog records have independent lifetimes from the root task.
+                "id" | "app" | "state" => return None,
+                _ => {}
+            }
+        }
+        match (app, state?) {
+            (None | Some("codex"), "clear") => Some(Self::Clear),
+            (Some("codex"), "idle") => Some(Self::Idle),
+            (Some("codex"), "working") => Some(Self::Working),
+            (Some("codex"), "blocked") => Some(Self::Blocked),
+            (Some("codex"), "done") => Some(Self::Done),
+            (Some("codex"), "error") => Some(Self::Error),
+            _ => None,
+        }
+    }
+}
+
 /// Marks an OSC as one that is sent by Warp logic registered in the shell.
 ///
 /// 9277 spells out "WARP" on a dialpad :).
@@ -889,6 +925,13 @@ where
                 }
             }
 
+            b"7501" => {
+                if let [_, record] = params
+                    && let Some(status) = CodexStatus::parse(record)
+                {
+                    self.handler.codex_status(status);
+                }
+            }
             // OSC 9: Desktop notification (iTerm2/xterm style)
             // Format: OSC 9 ; <message> ST
             //

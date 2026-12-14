@@ -140,6 +140,10 @@ pub enum Event {
         image_protocol: ImageProtocol,
     },
     BootstrapPrecmdDone,
+    CodexStatus {
+        block_id: BlockId,
+        status: warp_terminal::model::ansi::CodexStatus,
+    },
     /// A pluggable notification triggered via OSC 9 or OSC 777 escape sequences.
     /// External programs can use this to trigger notifications in Warp.
     ///
@@ -494,6 +498,7 @@ impl Debug for Event {
             }
             Event::BootstrapPrecmdDone => write!(f, "BootstrapPrecmdDone"),
             Event::PluggableNotification { .. } => write!(f, "PluggableNotification"),
+            Event::CodexStatus { .. } => write!(f, "CodexStatus"),
             Event::ExitShell { session_id } => {
                 write!(f, "ExitShell(session: {session_id:?})")
             }

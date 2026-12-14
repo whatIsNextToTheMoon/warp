@@ -16,6 +16,55 @@ use crate::ai::blocklist::InputConfig;
 use crate::terminal::CLIAgent;
 
 #[test]
+fn codex_status_fallback_cannot_overwrite_failure_or_cancellation() {
+    use warp_terminal::model::ansi::CodexStatus;
+    App::test((), |mut app| async move {
+        let model = app.add_singleton_model(|_| CLIAgentSessionsModel::new());
+        let id = EntityId::new();
+        model.update(&mut app, |m, ctx| {
+            let mut session = cli_agent_session(CLIAgentSessionStatus::InProgress, false);
+            session.agent = CLIAgent::Codex;
+            m.set_session(id, session, ctx);
+            let mut fallback = plugin_event(
+                CLIAgentEventSource::CodexOsc9Fallback,
+                CLIAgentEventType::Stop,
+            );
+            fallback.agent = CLIAgent::Codex;
+            for _ in 0..2 {
+                m.update_codex_status(id, CodexStatus::Working, ctx);
+                m.update_codex_status(id, CodexStatus::Blocked, ctx);
+                assert!(matches!(
+                    m.session(id).unwrap().status,
+                    CLIAgentSessionStatus::Blocked { .. }
+                ));
+                m.update_codex_status(id, CodexStatus::Working, ctx);
+                m.update_codex_status(id, CodexStatus::Error, ctx);
+                m.update_from_event(id, &fallback, ctx);
+                assert!(matches!(
+                    m.session(id).unwrap().status,
+                    CLIAgentSessionStatus::Failed { .. }
+                ));
+                m.update_codex_status(id, CodexStatus::Working, ctx);
+                m.update_codex_status(id, CodexStatus::Idle, ctx);
+                m.update_from_event(id, &fallback, ctx);
+                assert_eq!(
+                    m.session(id).unwrap().status,
+                    CLIAgentSessionStatus::Cancelled
+                );
+            }
+            m.update_codex_status(id, CodexStatus::Done, ctx);
+            assert_eq!(
+                m.session(id).unwrap().status,
+                CLIAgentSessionStatus::Success
+            );
+            m.update_codex_status(id, CodexStatus::Clear, ctx);
+            m.remove_session(id, ctx);
+            assert!(m.codex_status(id).is_none());
+        });
+    });
+}
+
+#[test]
 fn parse_stop_notification() {
     let body = r#"{"v":1,"agent":"claude","event":"stop","session_id":"abc","cwd":"/tmp/proj","project":"proj","query":"write a haiku","response":"Memory is safe","transcript_path":"/tmp/t.jsonl"}"#;
     let notif = parse_event(Some("warp://cli-agent"), body).unwrap();

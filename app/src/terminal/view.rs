@@ -5,6 +5,7 @@ mod block_banner;
 pub mod block_onboarding;
 pub(crate) mod blocklist_filter;
 mod bookmarks;
+mod codex_status;
 mod context_menu;
 pub mod init;
 pub mod inline_banner;
@@ -2957,6 +2958,7 @@ pub struct TerminalView {
     active_session: ModelHandle<ActiveSession>,
 
     pty_spawn_failed: bool,
+    codex_failed_block: Option<BlockId>,
 
     model_events_handle: ModelHandle<ModelEventDispatcher>,
 
@@ -4622,6 +4624,7 @@ impl TerminalView {
             cursor_position_id: format!("terminal_view:cursor_{}", ctx.view_id()),
             active_session,
             pty_spawn_failed: false,
+            codex_failed_block: None,
             model_events_handle,
             is_todo_popup_visible: false,
             agent_todos_popup,
@@ -13359,7 +13362,8 @@ impl TerminalView {
                     );
                 }
 
-                if let BlockType::User(_) = &block_completed_event.block_type {
+                if let BlockType::User(block) = &block_completed_event.block_type {
+                    self.check_codex_exit(block, &block_completed_event.block_id, ctx);
                     self.on_user_block_completed(&block_completed_event.block_id, ctx);
                 }
 
@@ -13443,6 +13447,7 @@ impl TerminalView {
                     return;
                 }
                 self.did_notify_long_running = false;
+                self.codex_failed_block = None;
 
                 // Snapshot the prompt state as of when the command began executing.
                 // Commands may themselves affect the prompt (if running `git checkout`), for
@@ -13878,7 +13883,9 @@ impl TerminalView {
                         let model = self.model.lock();
                         compute(model.block_list())
                     });
-                    if let Some(block_duration) = self.block_duration(serialized_block) {
+                    if self.codex_failed_block.as_ref() != Some(&serialized_block.id)
+                        && let Some(block_duration) = self.block_duration(serialized_block)
+                    {
                         self.maybe_send_block_completed_notification(
                             block_completed,
                             block_duration,
@@ -14616,6 +14623,9 @@ impl TerminalView {
                     block_id: Some(block_id.clone()),
                 });
             }
+            ModelEvent::CodexStatus { block_id, status } => {
+                self.handle_codex_status(block_id, *status, ctx);
+            }
             ModelEvent::PluggableNotification { title, body } => {
                 // Intercept structured CLI agent notifications (e.g. from Claude Code plugin).
                 // The listener's own subscription handles subsequent events; we just
@@ -15007,7 +15017,13 @@ impl TerminalView {
             return;
         }
 
-        if notification.agent == CLIAgent::Codex && !FeatureFlag::CodexPlugin.is_enabled() {
+        if notification.agent == CLIAgent::Codex
+            && !FeatureFlag::CodexPlugin.is_enabled()
+            && !matches!(
+                notification.event,
+                CLIAgentEventType::StopFailure | CLIAgentEventType::PromptSubmit
+            )
+        {
             return;
         }
 
@@ -15294,6 +15310,21 @@ impl TerminalView {
             }
         }
 
+        if *agent == CLIAgent::Codex {
+            match status {
+                CLIAgentSessionStatus::Failed { .. } => {
+                    if self.codex_failed_block.is_some() {
+                        return;
+                    }
+                    let id = self.model.lock().active_block_id().clone();
+                    self.notify_codex_failure(&id, None, ctx);
+                    return;
+                }
+                CLIAgentSessionStatus::InProgress => self.codex_failed_block = None,
+                CLIAgentSessionStatus::Cancelled => return,
+                CLIAgentSessionStatus::Success | CLIAgentSessionStatus::Blocked { .. } => {}
+            }
+        }
         let notification_settings = SessionSettings::as_ref(ctx).notifications.value().clone();
         let should_notify_focused_codex_completion = matches!(*agent, CLIAgent::Codex)
             && matches!(status, CLIAgentSessionStatus::Success)
