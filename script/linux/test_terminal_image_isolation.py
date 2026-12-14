@@ -66,8 +66,14 @@ def verify_terminal_images(process, output, shell_ready, wait_for):
 
     command = "/usr/bin/python3 " + shlex.quote(str(Path(__file__).resolve())) + " --fixture "
     output_arg = " " + shlex.quote(str(output))
-    type_command(command + "red" + output_arg)
+    # The result file can appear before Warp accepts keystrokes for the next prompt.
+    # Submit both commands together so the fixture's leading keystrokes cannot be lost.
+    command_result = output / "command-result"
+    probe = "printf local-only-ok > " + shlex.quote(str(command_result))
+    type_command(probe + " && " + command + "red" + output_arg)
     wait_for(lambda: color_visible("red", "first-tab"), process, "the first tab's red image")
+    if command_result.read_text() != "local-only-ok":
+        raise RuntimeError("Terminal command produced unexpected output")
 
     shell_count = len(set(shell_ready.read_text().splitlines()))
     subprocess.run(["xdotool", "key", "--clearmodifiers", "ctrl+shift+t"], check=True)

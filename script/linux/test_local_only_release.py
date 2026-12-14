@@ -70,7 +70,6 @@ def main():
     settings.parent.mkdir(mode=0o700, exist_ok=True)
     settings.write_text("[agents.third_party]\nallow_local_cli_attach = true\n")
     shell_ready = output / "shell-ready"
-    command_result = output / "command-result"
     (output / "zsh" / ".zshrc").write_text(
         "printf '%s\\n' $$ >> " + shlex.quote(str(shell_ready)) + "\n"
     )
@@ -87,12 +86,6 @@ def main():
             # The shell rc runs before Warp finishes installing its prompt hooks.
             time.sleep(3)
             subprocess.run(["xdotool", "windowfocus", "--sync", window], check=True)
-            command = "printf local-only-ok > " + shlex.quote(str(command_result))
-            subprocess.run(["xdotool", "type", "--clearmodifiers", "--delay", "5", command], check=True)
-            subprocess.run(["xdotool", "key", "Return"], check=True)
-            wait_for(command_result.exists, process, "the terminal command result")
-            if command_result.read_text() != "local-only-ok":
-                raise RuntimeError("Terminal command produced unexpected output")
             verify_terminal_images(process, output, shell_ready, wait_for)
             verify_local_attach(binary, environment, process, output, shell_ready, wait_for)
             # Cover the startup background task window, including delayed pollers.
