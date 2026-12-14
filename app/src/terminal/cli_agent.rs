@@ -27,21 +27,17 @@ use crate::code_review::comments::AttachedReviewCommentTarget;
 use crate::terminal::TerminalModel;
 use crate::workspaces::user_workspaces::UserWorkspaces;
 
-/// Returns the alternate-screen background that adjacent Warp UI may use.
-///
-/// Codex paints transient selection highlights in the rows nearest the bottom of its alternate
-/// screen. Those highlights are not the terminal background, so using the sampled color would
-/// make Warp's footer and rich input change as the selection moves.
+/// Background override for the CLI footer and rich input. Codex's bottom rows can be a
+/// transient menu selection, so keep the Warp theme even when the sample is opaque.
 pub(crate) fn inferred_alt_screen_background(
     terminal_model: &TerminalModel,
     cli_agent: Option<CLIAgent>,
 ) -> Option<ColorU> {
-    if !terminal_model.is_alt_screen_active() {
+    if cli_agent == Some(CLIAgent::Codex) || !terminal_model.is_alt_screen_active() {
         return None;
     }
 
-    let should_infer = cli_agent.is_none_or(|agent| agent.should_infer_alt_screen_background());
-    should_infer.then(|| terminal_model.alt_screen().inferred_bg_color())?
+    terminal_model.alt_screen().inferred_bg_color()
 }
 
 /// UID for the Uber team.
@@ -203,13 +199,6 @@ pub enum CLIAgent {
 }
 
 impl CLIAgent {
-    /// Whether adjacent Warp UI should follow this agent's alternate-screen background.
-    /// Codex uses transient highlight colors near the bottom of its TUI, so sampling those rows
-    /// can make Warp's footer and rich input background change with the current selection.
-    pub(crate) fn should_infer_alt_screen_background(&self) -> bool {
-        !matches!(self, CLIAgent::Codex)
-    }
-
     /// Stable analytics values, independent of display names and session-sharing serialization.
     pub fn telemetry_name(&self) -> &'static str {
         match self {

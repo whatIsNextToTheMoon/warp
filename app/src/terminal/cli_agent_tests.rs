@@ -8,6 +8,7 @@ use pathfinder_color::ColorU;
 use smol_str::SmolStr;
 use warp_core::ui::icons::Icon;
 use warp_editor::render::model::LineCount;
+use warp_terminal::model::ansi::{Handler as _, Mode};
 use warp_util::local_or_remote_path::LocalOrRemotePath;
 use warp_util::path::EscapeChar;
 use warpui::App;
@@ -15,6 +16,7 @@ use warpui::App;
 use super::{
     CLIAgent, UBER_TEAM_UID, build_diff_hunk_prompt, build_review_prompt,
     build_selection_line_range_prompt, build_selection_substring_prompt,
+    inferred_alt_screen_background,
 };
 use crate::ai::agent::{AgentReviewCommentBatch, DiffSetHunk};
 use crate::code::editor::line::EditorLineLocation;
@@ -23,6 +25,7 @@ use crate::code_review::comments::{
 };
 use crate::server::server_api::team::MockTeamClient;
 use crate::server::server_api::workspace::MockWorkspaceClient;
+use crate::terminal::TerminalModel;
 use crate::workspaces::team::Team;
 use crate::workspaces::user_workspaces::UserWorkspaces;
 use crate::workspaces::workspace::Workspace;
@@ -840,7 +843,36 @@ fn test_warp_tui_variant_properties() {
 
 #[test]
 fn test_alt_screen_background_inference_skips_codex() {
-    assert!(!CLIAgent::Codex.should_infer_alt_screen_background());
-    assert!(CLIAgent::Claude.should_infer_alt_screen_background());
-    assert!(CLIAgent::OpenCode.should_infer_alt_screen_background());
+    let mut terminal = TerminalModel::mock(None, None);
+    terminal.enter_alt_screen(true);
+    let selected_row_blue = ColorU::new(99, 168, 248, 255);
+    let normal_background = ColorU::new(46, 46, 46, 255);
+
+    for color in [normal_background, selected_row_blue, normal_background] {
+        {
+            let mut sampler = terminal.alt_screen().bg_color_sampler.lock();
+            sampler.reset(2);
+            for _ in 0..16 {
+                sampler.sample(2, color);
+            }
+        }
+        assert_eq!(
+            inferred_alt_screen_background(&terminal, Some(CLIAgent::Codex)),
+            None
+        );
+        for agent in [CLIAgent::Claude, CLIAgent::OpenCode] {
+            assert_eq!(
+                inferred_alt_screen_background(&terminal, Some(agent)),
+                Some(color)
+            );
+        }
+    }
+
+    terminal.unset_mode(Mode::SwapScreen {
+        save_cursor_and_clear_screen: true,
+    });
+    assert_eq!(
+        inferred_alt_screen_background(&terminal, Some(CLIAgent::OpenCode)),
+        None
+    );
 }
