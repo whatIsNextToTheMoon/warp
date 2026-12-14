@@ -26,13 +26,18 @@ def fixture():
         size = os.get_terminal_size()
         if size != previous:
             value = f"{size.columns}x{size.lines}"
+            with executable.with_suffix(".sizes.log").open("a") as log:
+                print(f"{time.monotonic():.3f} {value}", file=log)
             executable.with_suffix(".tmp").write_text(value)
             executable.with_suffix(".tmp").replace(executable.with_suffix(".size"))
             os.write(1, f"\x1b[H{executable.name}-{value}    ".encode())
             previous = size
         if select.select([0], [], [], 0.1)[0]:
+            data = os.read(0, 1024)
+            if not data:
+                return
             with executable.with_suffix(".input").open("ab") as log:
-                log.write(os.read(0, 1024))
+                log.write(data)
 
 
 def verify_local_attach(binary, environment, process, output, shell_ready, wait_for):
@@ -45,9 +50,26 @@ def verify_local_attach(binary, environment, process, output, shell_ready, wait_
         return {agent: number for number, _, agent, *_ in
                 (line.split("\t") for line in listing.splitlines() if line.count("\t") == 5)}
 
+    def size_of(name):
+        return (output / f"{name}.size").read_text()
+
+    def stable_sizes(*names):
+        # Warp schedules two more resizes after entering the alternate screen.
+        previous = None
+        since = time.monotonic()
+
+        def sample():
+            nonlocal previous, since
+            sizes = {name: size_of(name) for name in names}
+            now = time.monotonic()
+            if sizes != previous:
+                previous, since = sizes, now
+            return sizes if now - since >= 2 else None
+
+        return wait_for(sample, process, f"stable desktop sizes for {names}")
+
     if sessions():
         raise RuntimeError("Ordinary terminal programs appeared as CLI agents")
-    original = {}
     for name in ("codex", "claude"):
         command = output / name
         shutil.copyfile(__file__, command)
@@ -60,9 +82,14 @@ def verify_local_attach(binary, environment, process, output, shell_ready, wait_
         type_command(shlex.quote(str(command)))
         size = command.with_suffix(".size")
         wait_for(size.exists, process, f"{name} fixture")
-        original[name] = size.read_text()
+        if name == "codex":
+            stable_sizes(name)  # Let the first tab finish layout before hiding it.
 
     wait_for(lambda: sessions().keys() == {"Codex", "Claude Code"}, process, "both CLI panes")
+    original = stable_sizes("codex", "claude")
+    baseline = f"{time.monotonic():.3f} desktop sizes: {original}"
+    (output / "attach-baseline.txt").write_text(baseline + "\n")
+    print(baseline, flush=True)
     number = sessions()["Codex"]
     pid, fd = pty.fork()
     if pid == 0:
@@ -82,26 +109,35 @@ def verify_local_attach(binary, environment, process, output, shell_ready, wait_
                     return
         raise RuntimeError(f"Missing attach frame: {text!r}")
 
-    def restored(name):
-        return (output / (name + ".size")).read_text() == original[name]
+    def check_desktop_size(name):
+        actual = size_of(name)
+        if actual != original[name]:
+            raise RuntimeError(f"{name} desktop size: expected {original[name]}, got {actual}")
+
+    def wait_for_restoration(name):
+        try:
+            wait_for(lambda: size_of(name) == original[name], process, f"{name} size restoration")
+        except RuntimeError as error:
+            raise RuntimeError(f"{error}: expected {original[name]}, got {size_of(name)}") from error
 
     try:
         expect(b"codex-42x17")
-        if not restored("claude"):
-            raise RuntimeError("Resizing Codex affected the other tab")
+        check_desktop_size("claude")
         os.write(fd, b"x")
         wait_for(lambda: (output / "codex.input").exists() and b"x" in (output / "codex.input").read_bytes(),
                  process, "Codex input")
+        check_desktop_size("claude")
         os.write(fd, b"\x02n")
         expect(b"claude-42x17")
-        wait_for(lambda: restored("codex"), process, "Codex size restoration")
+        wait_for_restoration("codex")
         os.write(fd, b"y")
         wait_for(lambda: (output / "claude.input").exists() and b"y" in (output / "claude.input").read_bytes(),
                  process, "Claude input")
         if b"y" in (output / "codex.input").read_bytes():
             raise RuntimeError("Input went to the previous pane")
+        check_desktop_size("codex")
         os.write(fd, b"\x02d")
-        wait_for(lambda: restored("claude"), process, "Claude size restoration")
+        wait_for_restoration("claude")
         _, status = wait_for(lambda: exited(pid), process, "clean client exit")
         pid = None
         if status != 0:
