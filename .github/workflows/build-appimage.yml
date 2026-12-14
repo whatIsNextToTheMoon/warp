@@ -72,6 +72,7 @@ jobs:
           or test(codex_status_)
           or test(test_reset_pane_sizes)
           or test(raw_asset_eviction_)
+          or test(grid_renderer::tests::test_color_sampler_)
           or test(alt_screen_background_inference)
           or test(local_attach_)'
 
