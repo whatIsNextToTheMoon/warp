@@ -47,6 +47,7 @@ pub struct EventHandler {
     child: Box<dyn Element>,
     /// Allow this element to handle events even if a descendent already handled it.
     always_handle: bool,
+    capture_drag: bool,
     left_mouse_down: Option<RefCell<Handler>>,
     left_mouse_up: Option<RefCell<Handler>>,
     middle_mouse_down: Option<RefCell<Handler>>,
@@ -75,6 +76,7 @@ impl EventHandler {
         Self {
             child,
             always_handle: false,
+            capture_drag: false,
             left_mouse_down: None,
             left_mouse_up: None,
             middle_mouse_down: None,
@@ -95,6 +97,12 @@ impl EventHandler {
 
     pub fn with_always_handle(mut self) -> Self {
         self.always_handle = true;
+        self
+    }
+
+    /// Continue an active drag even when the pointer leaves the element's bounds.
+    pub fn with_drag_capture(mut self, capture: bool) -> Self {
+        self.capture_drag = capture;
         self
     }
 
@@ -249,6 +257,17 @@ impl Element for EventHandler {
         app: &AppContext,
     ) -> bool {
         let handled = self.child.dispatch_event(event, ctx, app);
+        if self.capture_drag {
+            let capture = match event.raw_event() {
+                Event::LeftMouseDragged { position, .. } => Some((&self.mouse_dragged, *position)),
+                Event::LeftMouseUp { position, .. } => Some((&self.left_mouse_up, *position)),
+                _ => None,
+            };
+            if let Some((Some(callback), position)) = capture {
+                let result = callback.borrow_mut()(ctx, app, position);
+                return handled || matches!(result, DispatchEventResult::StopPropagation);
+            }
+        }
         if handled && !self.always_handle {
             return true;
         }

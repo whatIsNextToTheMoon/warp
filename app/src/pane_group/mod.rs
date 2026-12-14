@@ -296,7 +296,7 @@ pub enum PaneGroupAction {
         target_pane_id: PaneId,
         direction: Direction,
     },
-    EndResizing,
+    EndResizing(Vector2F),
     ResizeLeft,
     ResizeRight,
     ResizeUp,
@@ -788,7 +788,7 @@ pub enum TabBarAxis {
 pub struct DraggedBorder {
     border_id: EntityId,
     direction: SplitDirection,
-    previous_mouse_location: Vector2F,
+    start_position: Vector2F,
 }
 
 /// Options that can be set when adding a new local terminal pane.
@@ -894,7 +894,7 @@ pub struct PaneGroup {
     // update it with the correct terminal model and size info when triggered by
     // the context menu event.
     share_block_modal: ViewHandle<ShareBlockModal>,
-    dragged_border: Option<DraggedBorder>,
+    dragged_border: Option<(DraggedBorder, tree::ResizePair)>,
     user_default_shell_changed_banner: ViewHandle<Banner<PaneGroupAction>>,
 
     /// If there is an open share session modal, the pane ID of its terminal. Only terminal panes
@@ -3986,6 +3986,9 @@ impl PaneGroup {
         _handle: ModelHandle<WindowManager>,
         ctx: &mut ViewContext<Self>,
     ) {
+        if self.is_being_resized() && ctx.windows().state().active_window != Some(ctx.window_id()) {
+            self.end_resizing(ctx);
+        }
         self.update_session_visibility(ctx);
     }
 
@@ -6069,33 +6072,29 @@ impl PaneGroup {
         self.dragged_border.is_some()
     }
 
-    // The drag event pertains to the divider being dragged between panes.
-    // If there's no active dragging state on the pane, the event is propagated up
-    // to workspace in case there the sidebar divider is being dragged.
-    fn maybe_resize_pane(&mut self, position: Vector2F, ctx: &mut ViewContext<Self>) {
-        if self.dragged_border.is_some() {
-            self.resize_pane(position, ctx);
-        }
-    }
-
     fn resize_pane(&mut self, position: Vector2F, ctx: &mut ViewContext<Self>) {
-        if let Some(border) = &mut self.dragged_border {
+        if let Some((border, pair)) = &self.dragged_border {
             let delta = match border.direction {
-                SplitDirection::Horizontal => position.x() - border.previous_mouse_location.x(),
-                SplitDirection::Vertical => position.y() - border.previous_mouse_location.y(),
+                SplitDirection::Horizontal => position.x() - border.start_position.x(),
+                SplitDirection::Vertical => position.y() - border.start_position.y(),
             };
-
-            self.panes.adjust_pane_size(border.border_id, delta, ctx);
-
-            border.previous_mouse_location = position;
-            ctx.notify();
+            if self
+                .panes
+                .resize_pair(pair, delta, get_minimum_pane_size(ctx))
+            {
+                ctx.notify();
+            } else {
+                self.end_resizing(ctx);
+            }
         }
     }
 
     pub fn start_resizing(&mut self, info: DraggedBorder, ctx: &mut ViewContext<Self>) {
-        // Clear hidden closed panes since resizing invalidates undo functionality
+        // Removing closed panes can renumber dividers. Resolve both visible neighbors first.
+        let pair = self.panes.divider_pair(info.border_id, ctx);
         self.clear_hidden_closed_panes(ctx);
-        self.dragged_border = Some(info);
+        self.dragged_border = pair.map(|pair| (info, pair));
+        ctx.notify();
     }
 
     pub fn reset_pane_sizes(&mut self, border_id: EntityId, ctx: &mut ViewContext<Self>) {
@@ -6108,8 +6107,10 @@ impl PaneGroup {
     }
 
     pub fn end_resizing(&mut self, ctx: &mut ViewContext<Self>) {
-        self.dragged_border = None;
-        ctx.emit(Event::AppStateChanged);
+        if self.dragged_border.take().is_some() {
+            ctx.notify();
+            ctx.emit(Event::AppStateChanged);
+        }
     }
 
     pub fn resize_left(&mut self, ctx: &mut ViewContext<Self>) {
@@ -8341,10 +8342,13 @@ impl TypedActionView for PaneGroup {
             Remove(view_id) => self.close_pane_with_confirmation(*view_id, ctx),
             RemoveActive => self.close_active_pane_with_confirmation(ctx),
             Activate(view_id, reason) => self.focus_pane_on_mouse_event(*view_id, *reason, ctx),
-            ResizeMove(position) => self.maybe_resize_pane(*position, ctx),
+            ResizeMove(position) => self.resize_pane(*position, ctx),
             StartResizing(border) => self.start_resizing(*border, ctx),
             ResetPaneSizes(border_id) => self.reset_pane_sizes(*border_id, ctx),
-            EndResizing => self.end_resizing(ctx),
+            EndResizing(position) => {
+                self.resize_pane(*position, ctx);
+                self.end_resizing(ctx);
+            }
             ResizeLeft => self.resize_left(ctx),
             ResizeRight => self.resize_right(ctx),
             ResizeUp => self.resize_up(ctx),
@@ -8435,12 +8439,13 @@ impl View for PaneGroup {
             self.focused_pane_id(app).render(app)
         } else {
             EventHandler::new(self.panes.render(appearance.theme(), app))
+                .with_drag_capture(self.is_being_resized())
                 .on_mouse_dragged(move |ctx, _, position| {
                     ctx.dispatch_typed_action(PaneGroupAction::ResizeMove(position));
                     DispatchEventResult::StopPropagation
                 })
-                .on_left_mouse_up(move |ctx, _, _| {
-                    ctx.dispatch_typed_action(PaneGroupAction::EndResizing);
+                .on_left_mouse_up(move |ctx, _, position| {
+                    ctx.dispatch_typed_action(PaneGroupAction::EndResizing(position));
                     DispatchEventResult::StopPropagation
                 })
                 .finish()

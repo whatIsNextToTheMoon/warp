@@ -68,6 +68,8 @@ jobs:
           or test(root_view::tests::test_sync_)
           or test(local_only_)
           or test(terminal_image_)
+          or test(divider_drag_)
+          or test(test_reset_pane_sizes)
           or test(raw_asset_eviction_)'
 
   arch_package:

@@ -129,6 +129,14 @@ impl From<app_state::PaneFlex> for PaneFlex {
     }
 }
 
+pub(super) struct ResizePair {
+    left: Vec<PaneId>,
+    right: Vec<PaneId>,
+    axis: SplitDirection,
+    sizes: [f32; 2],
+    flex: [f32; 2],
+}
+
 pub struct PaneBranch {
     axis: SplitDirection,
     pub nodes: Vec<(PaneFlex, PaneNode)>,
@@ -520,13 +528,19 @@ impl PaneData {
         }
     }
 
-    pub fn adjust_pane_size(
-        &mut self,
-        border_id: EntityId,
-        delta: f32,
-        ctx: &mut ViewContext<PaneGroup>,
-    ) {
-        self.root.adjust_pane_size(border_id, delta, ctx);
+    pub(super) fn divider_pair(
+        &self,
+        border: EntityId,
+        ctx: &ViewContext<PaneGroup>,
+    ) -> Option<ResizePair> {
+        self.root.divider_pair(border, &self.hidden_panes, &|id| {
+            ctx.element_position_by_id(id.position_id())
+        })
+    }
+
+    pub(super) fn resize_pair(&mut self, pair: &ResizePair, delta: f32, minimum: f32) -> bool {
+        self.root
+            .resize_pair(pair, &self.hidden_panes, delta, minimum)
     }
 
     pub fn reset_pane_sizes(&mut self, border_id: EntityId) -> bool {
@@ -749,16 +763,101 @@ impl PaneNode {
         }
     }
 
-    pub fn adjust_pane_size(
-        &mut self,
-        border_id: EntityId,
-        delta: f32,
-        ctx: &mut ViewContext<PaneGroup>,
-    ) -> bool {
-        match self {
-            PaneNode::Leaf(_) => false,
-            PaneNode::Branch(branch) => branch.adjust_pane_size(border_id, delta, ctx),
+    fn divider_pair(
+        &self,
+        border: EntityId,
+        hidden: &[HiddenPane],
+        rect: &impl Fn(PaneId) -> Option<RectF>,
+    ) -> Option<ResizePair> {
+        let Self::Branch(branch) = self else {
+            return None;
+        };
+        if let Some(index) = branch.dividers.iter().position(|d| d.id == border) {
+            let mut visible = branch
+                .nodes
+                .iter()
+                .filter(|(_, node)| node.has_visible_children(hidden));
+            let (first, left) = visible.nth(index)?;
+            let (second, right) = visible.next()?;
+            let measure = |node: &PaneNode| {
+                let ids = node
+                    .pane_ids()
+                    .into_iter()
+                    .filter(|id| PaneNode::Leaf(*id).has_visible_children(hidden))
+                    .collect::<Vec<_>>();
+                let mut start = f32::INFINITY;
+                let mut end = f32::NEG_INFINITY;
+                for id in &ids {
+                    let bounds = rect(*id)?;
+                    let (low, high) = match branch.axis {
+                        SplitDirection::Horizontal => (bounds.min_x(), bounds.max_x()),
+                        SplitDirection::Vertical => (bounds.min_y(), bounds.max_y()),
+                    };
+                    start = start.min(low);
+                    end = end.max(high);
+                }
+                (end > start).then_some((ids, end - start))
+            };
+            let (left, a) = measure(left)?;
+            let (right, b) = measure(right)?;
+            return Some(ResizePair {
+                left,
+                right,
+                axis: branch.axis,
+                sizes: [a, b],
+                flex: [first.0, second.0],
+            });
         }
+        branch
+            .nodes
+            .iter()
+            .find_map(|(_, child)| child.divider_pair(border, hidden, rect))
+    }
+
+    fn resize_pair(
+        &mut self,
+        pair: &ResizePair,
+        hidden: &[HiddenPane],
+        delta: f32,
+        minimum: f32,
+    ) -> bool {
+        let Self::Branch(branch) = self else {
+            return false;
+        };
+        let Some(i) = branch
+            .nodes
+            .iter()
+            .position(|(_, child)| child.contains_pane(pair.left[0]))
+        else {
+            return false;
+        };
+        if branch.nodes[i].1.contains_pane(pair.right[0]) {
+            return branch.nodes[i].1.resize_pair(pair, hidden, delta, minimum);
+        }
+        let visible = |node: &PaneNode| {
+            node.pane_ids()
+                .into_iter()
+                .filter(|id| PaneNode::Leaf(*id).has_visible_children(hidden))
+        };
+        let Some(j) =
+            (i + 1..branch.nodes.len()).find(|&j| branch.nodes[j].1.has_visible_children(hidden))
+        else {
+            return false;
+        };
+        if branch.axis != pair.axis
+            || !visible(&branch.nodes[i].1).eq(pair.left.iter().copied())
+            || !visible(&branch.nodes[j].1).eq(pair.right.iter().copied())
+        {
+            return false;
+        }
+        // Several mouse events can arrive before the next layout. Never read back the last frame.
+        let [a, b] = pair.sizes;
+        let delta = delta.clamp(-(a - minimum).max(0.), (b - minimum).max(0.));
+        let total = pair.flex[0] + pair.flex[1];
+        let first = (pair.flex[0] + delta * total / (a + b)).clamp(0., total);
+        branch.nodes[i].0 = PaneFlex(first);
+        branch.nodes[j].0 = PaneFlex(total - first);
+        true
     }
 
     pub fn reset_pane_sizes(&mut self, border_id: EntityId) -> bool {
@@ -1066,7 +1165,15 @@ impl PaneBranch {
 
         // Iterate through all the panes, skipping nodes that have no visible children
         // except when children are hidden for move operations (we need empty drop targets)
-        let mut dividers = self.dividers.iter();
+        let visible_count = self
+            .nodes
+            .iter()
+            .filter(|(_, node)| {
+                node.has_visible_children(hidden_panes)
+                    || node.has_children_hidden_for_move(hidden_panes)
+            })
+            .count();
+        let mut dividers = self.dividers.iter().take(visible_count.saturating_sub(1));
 
         // Collect divider positions to render them as positioned elements later.
         let mut divider_positions = Vec::new();
@@ -1177,12 +1284,6 @@ impl PaneBranch {
             self.nodes[idx + 1].0 = PaneFlex(total_flex - new_flex);
 
             return true;
-        }
-
-        for (_, node) in &mut self.nodes {
-            if node.adjust_pane_size(border_id, delta, ctx) {
-                return true;
-            }
         }
 
         false
@@ -1413,7 +1514,7 @@ fn divider_mouse_down_action(
         PaneGroupAction::StartResizing(DraggedBorder {
             border_id,
             direction,
-            previous_mouse_location: position,
+            start_position: position,
         })
     }
 }

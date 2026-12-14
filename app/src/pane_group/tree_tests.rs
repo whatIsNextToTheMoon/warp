@@ -1,6 +1,61 @@
 use super::*;
 
 #[test]
+fn divider_drag_tracks_absolute_motion_without_layout() {
+    for direction in [Direction::Right, Direction::Down] {
+        let a = PaneId::dummy_pane_id();
+        let b = PaneId::dummy_pane_id();
+        let mut tree = PaneData::new(a);
+        tree.split(a, b, direction);
+        let divider = tree.root.as_branch().unwrap().dividers[0].id;
+        let pair = tree
+            .root
+            .divider_pair(divider, &[], &|_| {
+                Some(RectF::new(Vector2F::zero(), Vector2F::new(500., 500.)))
+            })
+            .unwrap();
+        for (offset, pixels) in [
+            (1., 501.),
+            (10., 510.),
+            (175., 675.),
+            (900., 950.),
+            (-50., 450.),
+            (-900., 50.),
+            (0., 500.),
+        ] {
+            assert!(tree.resize_pair(&pair, offset, 50.));
+            let nodes = &tree.root.as_branch().unwrap().nodes;
+            assert!((nodes[0].0.0 * 500. - pixels).abs() < 0.01);
+            assert_eq!(nodes[0].0.0 + nodes[1].0.0, 2.);
+        }
+    }
+}
+
+#[test]
+fn divider_drag_uses_visible_neighbors_after_undo_cleanup() {
+    let ids = (0..4).map(|_| PaneId::dummy_pane_id()).collect::<Vec<_>>();
+    let mut tree = PaneData::new(ids[0]);
+    tree.split(ids[0], ids[1], Direction::Right);
+    tree.split(ids[1], ids[2], Direction::Right);
+    tree.split(ids[2], ids[3], Direction::Down);
+    tree.hidden_panes.push(HiddenPane::from_close(ids[1]));
+    let divider = tree.root.as_branch().unwrap().dividers[0].id;
+    let pair = tree
+        .root
+        .divider_pair(divider, &tree.hidden_panes, &|id| {
+            assert_ne!(id, ids[1]);
+            Some(RectF::new(Vector2F::zero(), Vector2F::new(400., 200.)))
+        })
+        .unwrap();
+    tree.remove_hidden_pane(ids[1]);
+    tree.remove(ids[1]);
+    assert!(tree.resize_pair(&pair, 100., 50.));
+    assert_eq!(tree.root.as_branch().unwrap().nodes[0].0.0, 1.25);
+    tree.remove(ids[3]);
+    assert!(!tree.resize_pair(&pair, 120., 50.));
+}
+
+#[test]
 fn test_split_pane_layout() {
     let panes = [
         PaneId::dummy_pane_id(),
