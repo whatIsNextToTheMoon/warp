@@ -20,6 +20,8 @@ use crate::event::{ExitReason, ObservedExitStatus};
 use crate::event_listener::ChannelEventListener;
 use crate::local_tty;
 use crate::model::ansi;
+#[cfg(target_os = "linux")]
+use crate::writeable_pty::LocalInputTarget;
 use crate::writeable_pty::Message;
 
 /// The size of the buffer to read data into from the PTY.
@@ -39,6 +41,10 @@ pub const SIGNALS_TOKEN: mio::Token = mio::Token(2);
 /// state.
 pub trait ActiveTerminal: ansi::Handler + Send {
     fn exit(&mut self, reason: ExitReason);
+    #[cfg(target_os = "linux")]
+    fn accepts_local_input(&self, _target: &LocalInputTarget) -> bool {
+        false
+    }
 }
 
 pub struct EventLoop<P: local_tty::EventedPty, M: ActiveTerminal> {
@@ -59,6 +65,8 @@ pub struct EventLoop<P: local_tty::EventedPty, M: ActiveTerminal> {
 struct Writing {
     source: Cow<'static, [u8]>,
     written: usize,
+    #[cfg(target_os = "linux")]
+    target: Option<LocalInputTarget>,
 }
 
 /// All of the mutable state needed to run the event loop.
@@ -66,7 +74,7 @@ struct Writing {
 /// Contains list of items to write, current write state, etc. Anything that
 /// would otherwise be mutated on the `EventLoop` goes here.
 pub struct State {
-    write_list: VecDeque<Cow<'static, [u8]>>,
+    write_list: VecDeque<Writing>,
     writing: Option<Writing>,
     parser: ansi::Processor,
 }
@@ -91,7 +99,7 @@ impl State {
 
     #[inline]
     fn goto_next(&mut self) {
-        self.writing = self.write_list.pop_front().map(Writing::new);
+        self.writing = self.write_list.pop_front();
     }
 
     #[inline]
@@ -116,6 +124,8 @@ impl Writing {
         Writing {
             source: c,
             written: 0,
+            #[cfg(target_os = "linux")]
+            target: None,
         }
     }
 
@@ -168,7 +178,12 @@ where
     fn drain_recv_channel(&mut self, state: &mut State) -> ChannelResult {
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
-                Message::Input(input) => state.write_list.push_back(input),
+                Message::Input(input) => state.write_list.push_back(Writing::new(input)),
+                #[cfg(target_os = "linux")]
+                Message::LocalInput { bytes, target } => state.write_list.push_back(Writing {
+                    target: Some(target),
+                    ..Writing::new(Cow::Owned(bytes))
+                }),
                 Message::Shutdown => {
                     return ChannelResult::TerminateLoop {
                         child_exited: false,
@@ -262,7 +277,7 @@ where
             if !terminal_response_sequences.is_empty() {
                 state
                     .write_list
-                    .push_back(Cow::Owned(terminal_response_sequences));
+                    .push_back(Writing::new(Cow::Owned(terminal_response_sequences)));
             }
 
             bytes_processed += bytes_in_buffer;
@@ -292,6 +307,14 @@ where
 
         'write_many: while let Some(mut current) = state.take_current() {
             'write_one: loop {
+                #[cfg(target_os = "linux")]
+                if let Some(target) = &current.target
+                    && (!target.live.load(std::sync::atomic::Ordering::Acquire)
+                        || !self.terminal.lock().accepts_local_input(target))
+                {
+                    state.goto_next();
+                    continue 'write_many;
+                }
                 match self.pty.writer().write(current.remaining_bytes()) {
                     Ok(0) => {
                         state.set_current(Some(current));
@@ -395,7 +418,7 @@ where
                         if !terminal_response_sequences.is_empty() {
                             state
                                 .write_list
-                                .push_back(Cow::Owned(terminal_response_sequences));
+                                .push_back(Writing::new(Cow::Owned(terminal_response_sequences)));
                         }
                     }
 

@@ -1930,6 +1930,17 @@ define_settings_group!(AISettings, settings: [
         description: "Whether to show the CLI agent footer for coding agent commands.",
     }
 
+    allow_local_cli_attach: AllowLocalCliAttach {
+        type: bool,
+        default: false,
+        supported_platforms: SupportedPlatforms::LINUX,
+        sync_to_cloud: SyncToCloud::Never,
+        surface: settings::SettingSurfaces::GUI,
+        private: false,
+        toml_path: "agents.third_party.allow_local_cli_attach",
+        description: "Allow this Linux user to interact with running local Codex and Claude Code panes via warp-oss attach.",
+    }
+
     // When enabled, a user-typed `codex` command runs like any other terminal program:
     // no CLI agent session, Codex footer, rich input auto-management, proactive listener,
     // or Codex-specific alt-screen workaround. Warp-launched Codex harness sessions still

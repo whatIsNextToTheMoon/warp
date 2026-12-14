@@ -15443,6 +15443,7 @@ dependencies = [
  "counter",
  "crash-handler",
  "crc",
+ "crossterm",
  "csv",
  "ctor",
  "cynic",

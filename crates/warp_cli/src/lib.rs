@@ -667,6 +667,15 @@ impl CliCommand {
 /// A subcommand of the main Warp application. This includes all [`WorkerCommand`]s as well as app-specific debugging tools.
 #[derive(Debug, Clone, Subcommand)]
 pub enum Command {
+    /// Connect to local Codex and Claude Code panes in the running Warp desktop.
+    #[cfg(target_os = "linux")]
+    Attach {
+        /// Print running sessions and exit.
+        #[arg(long, conflicts_with = "session")]
+        list: bool,
+        /// Session number shown by --list.
+        session: Option<u64>,
+    },
     #[clap(flatten)]
     Worker(WorkerCommand),
 
@@ -718,6 +727,8 @@ impl Command {
     pub fn prints_to_stdout(&self) -> bool {
         match self {
             Command::Worker(_) => false,
+            #[cfg(target_os = "linux")]
+            Command::Attach { .. } => true,
             Command::CommandLine(_) | Command::DumpDebugInfo => true,
             Command::Completions { .. } => true,
             #[cfg(not(target_family = "wasm"))]

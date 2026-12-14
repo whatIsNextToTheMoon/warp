@@ -391,6 +391,9 @@ nix = { workspace = true, features = [
 crash-handler = { version = "0.6.3", optional = true }
 minidumper = { version = "0.8.3", optional = true }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+crossterm = "0.29.0"
+
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
 freedesktop-desktop-entry = "0.5.0"
 x11rb.workspace = true

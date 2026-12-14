@@ -125,6 +125,8 @@ impl EventLoop {
 
                 while let Ok(message) = receiver.recv().await {
                     match message {
+                        #[cfg(target_os = "linux")]
+                        EventLoopMessage::LocalInput { .. } => {}
                         EventLoopMessage::Input(bytes) => {
                             if let Err(e) = sink.send(Message::new_binary(bytes.to_vec())).await {
                                 report_error!(

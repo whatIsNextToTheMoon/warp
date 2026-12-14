@@ -694,6 +694,8 @@ pub mod flags {
     pub const CLI_AGENT_RICH_INPUT_OPEN: &str = "CLIAgentRichInputOpen";
     pub const CLI_AGENT_FOOTER_ENABLED: &str = "CLIAgentFooterEnabled";
     pub const MANUAL_CODEX_PLAIN_TERMINAL_FLAG: &str = "ManualCodexPlainTerminal";
+    #[cfg(target_os = "linux")]
+    pub const LOCAL_CLI_ATTACH: &str = "LocalCliAttach";
     pub const CLI_AGENT_RICH_INPUT_CHIP_ENABLED: &str = "CLIAgentRichInputChipEnabled";
     pub const AUTO_TOGGLE_RICH_INPUT_FLAG: &str = "AutoToggleRichInput";
     pub const AUTO_OPEN_RICH_INPUT_ON_CLI_AGENT_START_FLAG: &str =

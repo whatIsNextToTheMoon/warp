@@ -631,6 +631,17 @@ impl<S> TerminalManager<S> {
         self.model.clone()
     }
 
+    #[cfg(target_os = "linux")]
+    pub(crate) fn write_local_input(
+        &self,
+        target: warp_terminal::writeable_pty::LocalInputTarget,
+        bytes: Vec<u8>,
+    ) -> bool {
+        self.event_loop_tx
+            .send(Message::LocalInput { target, bytes })
+            .is_ok()
+    }
+
     /// Returns the remote server controller owned by this manager.
     pub(super) fn remote_server_controller(&self) -> ModelHandle<RemoteServerController> {
         self.remote_server_controller.clone()

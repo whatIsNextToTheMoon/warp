@@ -15,10 +15,25 @@
 
 为兼容上游现有模拟云测试，`warp_features/test-util` 允许测试使用云逻辑；本地模式回归测试用线程局部门禁关闭云功能。发行构建不启用此测试 feature。HTTP / WebSocket 测试始终禁止访问真实 Warp 服务。
 
-验证统一在 `.github/workflows/build-appimage.yml` 中进行：
+## 手机通过 SSH 接入（Linux）
+
+在桌面 Warp 设置里搜索 `attach`，开启「允许通过本机 SSH 接入 CLI 会话」。默认关闭。保持 Warp 打开，手机用同一个 Linux 用户登录电脑，执行 `warp-oss attach`。也可以直接运行 `ssh -t 用户名@电脑地址 warp-oss attach`。
+
+- 直接输入关键词搜索标题、目录、编号、状态或窗口位置。点选会话，或用方向键选择后按 Enter。位置按「窗口.标签页.分屏」显示。
+- 底栏可点「上一个／列表／下一个」。列表中还可点「上一页／离开／下一页」。触控需要 SSH 客户端支持终端鼠标事件。
+- 键盘先按 `Ctrl+B`，再按 `p`、`w`、`n` 分别切到上一个、列表、下一个。`l` 返回上次会话，`d` 断开，连续两次 `Ctrl+B` 向 CLI 发送该按键。
+- `warp-oss attach --list` 列出当前会话，`warp-oss attach 3` 直接进入编号 3。编号只在本次桌面运行期间有效。
+
+仅列出由 Warp 识别为本机 Codex 或 Claude Code 的运行中分屏。桌面和一个交互客户端可同时输入。手机显示终端文字网格，不传输图像。选中分屏按手机尺寸排版，切换、返回列表或断开后恢复桌面尺寸。退出 Warp 会结束接入。
+
+开启后，同一 Linux 用户下的本机进程也能接入。服务使用权限为 `0700` 的目录、`0600` 的 Unix socket 并双向校验 UID。Warp 不启动 SSH 服务或新增网络监听。关闭开关即可断开当前接入并停止监听。
+
+## 发行验证
+
+验证统一在 `.github/workflows/build-appimage.yml` 中进行。
 
 1. 原有终端 / 编辑器 / i18n 回归，加上 `local_only_` 凭据、同步、设置导航、HTTP / SSE / WebSocket 回归。
-2. 构建实际发行二进制，再由 `script/linux/test_local_only_release.py` 在临时 XDG 目录、Xvfb 和独立 D-Bus 会话下启动，验证交互 shell 与一条终端命令。
+2. 构建实际发行二进制，再由 `script/linux/test_local_only_release.py` 在临时 XDG 目录、Xvfb 和独立 D-Bus 会话下启动，验证交互 shell、跨标签页图片隔离，并用两个模拟 CLI 验证接入、切换、输入和尺寸恢复。
 3. 使用 `strace` 观察启动及后续后台任务窗口；拒绝任何外部 IP 连接或 DNS 请求，失败时保留诊断 artifact。
 4. 验证通过后打包并发布 Arch 软件包。
 

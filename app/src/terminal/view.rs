@@ -1356,6 +1356,12 @@ impl SizeUpdateBuilder {
                 }
             }
         };
+        #[cfg(target_os = "linux")]
+        let new_size = if let Some((rows, cols)) = view.local_attach_size {
+            new_size.with_rows_and_columns(rows.max(1), cols.max(1))
+        } else {
+            new_size
+        };
 
         // Adjust the gap size to maintain the model invariant that the height of the
         // gap + all block_heights after the gap equals the height of the current
@@ -3082,6 +3088,8 @@ pub struct TerminalView {
     /// Used by `SizeUpdateBuilder::build()` to prevent `AfterLayout` from
     /// overriding the viewer-reported size back to the sharer's natural pane size.
     active_viewer_driven_size: Option<(usize, usize)>,
+    #[cfg(target_os = "linux")]
+    local_attach_size: Option<(usize, usize)>,
 
     /// State handle for the shimmering text animation in the remote server loading footer.
     /// Persisted across renders so the animation doesn't restart.
@@ -4670,6 +4678,8 @@ impl TerminalView {
             pty_recorder: ctx
                 .add_model(|ctx| PtyRecorder::new(inactive_pty_reads_rx, window_id, ctx)),
             active_viewer_driven_size: None,
+            #[cfg(target_os = "linux")]
+            local_attach_size: None,
         };
         // Wire the ambient view model through the same helper the lazy `SessionJoined` viewer
         // path uses, so the field, event subscription, and input attach stay in one place and
@@ -18032,6 +18042,36 @@ impl TerminalView {
             SizeUpdateBuilder::for_refresh(*self.size_info).build(self, ctx),
             ctx,
         )
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn set_local_attach_size(
+        &mut self,
+        size: Option<(usize, usize)>,
+        ctx: &mut ViewContext<Self>,
+    ) {
+        if self.local_attach_size != size {
+            self.local_attach_size = size;
+            if let Some((rows, cols)) = size {
+                let update = SizeUpdateBuilder::for_viewer_size_report(*self.size_info, rows, cols)
+                    .build(self, ctx);
+                self.resize_internal(update, ctx);
+            } else {
+                self.refresh_size(ctx);
+            }
+            ctx.notify();
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn local_attach_input_sent(&mut self, ctrl_c: bool, ctx: &mut ViewContext<Self>) {
+        if ctrl_c && FeatureFlag::CtrlCCancelsThirdPartyHarness.is_enabled() {
+            CLIAgentSessionsModel::handle(ctx).update(ctx, |sessions, ctx| {
+                sessions.observe_ctrl_c_write(self.view_id, ctx);
+            });
+        }
+        self.clear_selected_blocks(ctx);
+        self.update_scroll_position_locking(ScrollPositionUpdate::AfterWriteUserBytesToPty, ctx);
     }
 
     fn resize_internal(&mut self, size_update: SizeUpdate, ctx: &mut ViewContext<Self>) {

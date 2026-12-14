@@ -8,6 +8,12 @@ pub enum Message {
     /// Data that should be written to the PTY.
     Input(Cow<'static, [u8]>),
 
+    #[cfg(target_os = "linux")]
+    LocalInput {
+        bytes: Vec<u8>,
+        target: LocalInputTarget,
+    },
+
     /// Indicates that the `EventLoop` should be shut down.
     Shutdown,
 
@@ -23,4 +29,13 @@ pub enum Message {
 
     /// Instruction to resize the PTY.
     Resize(SizeInfo),
+}
+
+/// Each attachment owns a separate lease, even if it returns to the same pane.
+#[cfg(target_os = "linux")]
+#[derive(Clone, Debug)]
+pub struct LocalInputTarget {
+    pub block: crate::model::BlockId,
+    pub foreground: i32,
+    pub live: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }

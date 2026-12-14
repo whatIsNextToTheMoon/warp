@@ -4,7 +4,7 @@ use super::*;
 use crate::i18n::ui_str;
 
 impl TerminalView {
-    pub(super) fn command_agent(&self, command: &str, ctx: &AppContext) -> Option<CLIAgent> {
+    pub(crate) fn command_agent(&self, command: &str, ctx: &AppContext) -> Option<CLIAgent> {
         let session = self
             .active_block_session_id()
             .and_then(|id| self.sessions.as_ref(ctx).get(id));

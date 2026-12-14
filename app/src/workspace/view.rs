@@ -23771,6 +23771,10 @@ impl Workspace {
         if *ai_settings.treat_manual_codex_as_plain_terminal.value() {
             context.set.insert(flags::MANUAL_CODEX_PLAIN_TERMINAL_FLAG);
         }
+        #[cfg(target_os = "linux")]
+        if *ai_settings.allow_local_cli_attach.value() {
+            context.set.insert(flags::LOCAL_CLI_ATTACH);
+        }
         if *ai_settings.auto_toggle_rich_input.value() {
             context.set.insert(flags::AUTO_TOGGLE_RICH_INPUT_FLAG);
         }

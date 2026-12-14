@@ -129,6 +129,8 @@ impl CLIAgentsPageView {
         let widgets: Vec<Box<dyn SettingsWidget<View = Self>>> = vec![
             Box::new(CLIAgentWidget::default()),
             Box::new(ManualCodexPlainTerminalWidget::default()),
+            #[cfg(target_os = "linux")]
+            Box::new(LocalCliAttachWidget::default()),
             Box::new(CLIAgentAutoToggleRichInputWidget::default()),
             Box::new(CLIAgentAutoOpenRichInputWidget::default()),
             Box::new(CLIAgentAutoDismissRichInputWidget::default()),
@@ -241,6 +243,8 @@ pub enum CLIAgentsPageAction {
     ToggleAutoDismissRichInputAfterSubmit,
     ToggleSubmitRichInputOnCtrlEnter,
     ToggleTreatManualCodexAsPlainTerminal,
+    #[cfg(target_os = "linux")]
+    ToggleLocalCliAttach,
     RemoveCLIAgentToolbarEnabledCommand(String),
     SetCLIAgentForCommand {
         pattern: String,
@@ -253,6 +257,13 @@ impl TypedActionView for CLIAgentsPageView {
 
     fn handle_action(&mut self, action: &Self::Action, ctx: &mut ViewContext<Self>) {
         match action {
+            #[cfg(target_os = "linux")]
+            CLIAgentsPageAction::ToggleLocalCliAttach => {
+                AISettings::handle(ctx).update(ctx, |settings, ctx| {
+                    report_if_error!(settings.allow_local_cli_attach.toggle_and_save_value(ctx));
+                });
+                ctx.notify();
+            }
             CLIAgentsPageAction::ToggleTreatManualCodexAsPlainTerminal => {
                 AISettings::handle(ctx).update(ctx, |settings, ctx| {
                     report_if_error!(
@@ -364,6 +375,14 @@ pub fn init_actions_from_parent_view<T: Action + Clone>(
 ) {
     ToggleSettingActionPair::add_toggle_setting_action_pairs_as_bindings(
         vec![
+            #[cfg(target_os = "linux")]
+            ToggleSettingActionPair::new(
+                "local SSH access to CLI sessions",
+                builder(SettingsAction::CLIAgents(CLIAgentsPageAction::ToggleLocalCliAttach)),
+                context,
+                flags::LOCAL_CLI_ATTACH,
+            )
+            .with_group(bindings::BindingGroup::WarpAi),
             ToggleSettingActionPair::new(
                 "plain terminal mode for manually launched Codex",
                 builder(SettingsAction::CLIAgents(
@@ -696,6 +715,33 @@ impl SettingsWidget for ManualCodexPlainTerminalWidget {
             "Run manually launched Codex as a plain terminal",
             CLIAgentsPageAction::ToggleTreatManualCodexAsPlainTerminal,
             *AISettings::as_ref(app).treat_manual_codex_as_plain_terminal,
+            true,
+            self.toggle.clone(),
+            &view.local_only_icon_tooltip_states,
+            app,
+        )
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+struct LocalCliAttachWidget {
+    toggle: SwitchStateHandle,
+}
+
+#[cfg(target_os = "linux")]
+impl SettingsWidget for LocalCliAttachWidget {
+    type View = CLIAgentsPageView;
+
+    fn search_terms(&self) -> &str {
+        "allow local ssh access cli sessions warp-oss attach phone codex claude code 允许通过本机 接入 手机 会话 远程"
+    }
+
+    fn render(&self, view: &Self::View, _: &Appearance, app: &AppContext) -> Box<dyn Element> {
+        render_ai_setting_toggle::<crate::settings::AllowLocalCliAttach>(
+            crate::i18n::ui_str("Allow local SSH access to CLI sessions (warp-oss attach)"),
+            CLIAgentsPageAction::ToggleLocalCliAttach,
+            *AISettings::as_ref(app).allow_local_cli_attach,
             true,
             self.toggle.clone(),
             &view.local_only_icon_tooltip_states,

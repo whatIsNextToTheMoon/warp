@@ -71,7 +71,8 @@ jobs:
           or test(divider_drag_)
           or test(codex_status_)
           or test(test_reset_pane_sizes)
-          or test(raw_asset_eviction_)'
+          or test(raw_asset_eviction_)
+          or test(local_attach_)'
 
   arch_package:
     needs: regression_tests
@@ -163,7 +164,7 @@ jobs:
           # consumes that binary inside its makepkg container.
           ./script/linux/bundle -c oss --packages "" --release-tag "$GIT_RELEASE_TAG"
 
-      - name: Verify local-only release startup and network isolation
+      - name: Verify local-only startup, network isolation, images and local attach
         env:
           WARP_LOCAL_SMOKE_DIR: ${{ runner.temp }}/warp-local-only-smoke
           LIBGL_ALWAYS_SOFTWARE: "1"

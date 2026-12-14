@@ -42,6 +42,8 @@ mod gpu_state;
 mod i18n;
 mod input_classifier;
 mod linear;
+#[cfg(target_os = "linux")]
+mod local_attach;
 #[cfg(feature = "local_fs")]
 mod local_control;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -823,6 +825,8 @@ pub fn run() -> Result<()> {
         }
         match command {
             warp_cli::Command::Worker(worker) => return run_worker_command(worker),
+            #[cfg(target_os = "linux")]
+            warp_cli::Command::Attach { list, session } => return local_attach::run(*list, *session),
             warp_cli::Command::Completions { shell } => {
                 return warp_cli::completions::generate_to_stdout(*shell);
             }
@@ -2897,6 +2901,10 @@ pub(crate) fn initialize_app(
             ];
             http_server::HttpServer::new(routers, ctx)
         });
+    }
+    #[cfg(target_os = "linux")]
+    if matches!(launch_mode, LaunchMode::App { .. }) {
+        ctx.add_singleton_model(local_attach::Server::new);
     }
     #[cfg(feature = "local_fs")]
     if matches!(
