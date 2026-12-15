@@ -112,18 +112,22 @@ pub fn pass_startup_args_to_existing_instance(
             .path(DBusServiceHost::application_service_path())?
             .build()
             .await?;
-        let mut open_new_url;
-        let mut url_refs = args.urls.iter().map(AsRef::as_ref).collect_vec();
-        // If there are no URLs on the command line, send one to open a new
-        // window using the same current working directory as this process.
-        if url_refs.is_empty() {
-            open_new_url = format!("{}://action/new_window", ChannelState::url_scheme());
-            if let Ok(current_dir) = std::env::current_dir() {
-                open_new_url.push_str(&format!("?path={}", current_dir.display()));
+        if args.desktop_launch && args.urls.is_empty() {
+            proxy.activate(HashMap::new()).await?;
+        } else {
+            let mut open_new_url;
+            let mut url_refs = args.urls.iter().map(AsRef::as_ref).collect_vec();
+            // If there are no URLs on the command line, preserve the terminal launch behavior
+            // of opening a new window in the current working directory.
+            if url_refs.is_empty() {
+                open_new_url = format!("{}://action/new_window", ChannelState::url_scheme());
+                if let Ok(current_dir) = std::env::current_dir() {
+                    open_new_url.push_str(&format!("?path={}", current_dir.display()));
+                }
+                url_refs.push(&open_new_url);
             }
-            url_refs.push(&open_new_url);
+            proxy.open(&url_refs, HashMap::new()).await?;
         }
-        proxy.open(&url_refs, HashMap::new()).await?;
 
         // Make sure we close the connection and clean up resources, to avoid
         // leaving behind file descriptors that will interfere with the terminal
@@ -177,6 +181,7 @@ impl From<zbus::Error> for StartupArgsForwardingError {
 }
 
 enum ApplicationServiceEvent {
+    Activate,
     Open { uris: Vec<String> },
 }
 
@@ -196,7 +201,7 @@ impl ApplicationService {
         &self,
         _platform_data: HashMap<String, zvariant::Value<'_>>,
     ) -> zbus::fdo::Result<()> {
-        // not yet implemented
+        let _ = self.tx.send(ApplicationServiceEvent::Activate).await;
         Ok(())
     }
 
@@ -287,6 +292,9 @@ impl DBusServiceHost {
         // Process any events that we receive over D-Bus.
         ctx.spawn_stream_local(rx, |_, event, ctx| {
             match event {
+                ApplicationServiceEvent::Activate => {
+                    crate::uri::activate_existing_instance(ctx);
+                }
                 ApplicationServiceEvent::Open { uris } => {
                     for uri in uris {
                         match url::Url::parse(&uri) {

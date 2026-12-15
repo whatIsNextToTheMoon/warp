@@ -190,6 +190,10 @@ pub struct AppArgs {
     #[arg(long = "finish-update", hide = true)]
     pub finish_update: bool,
 
+    /// Whether this launch was requested by the desktop application launcher.
+    #[arg(long = "desktop-launch", hide = true)]
+    pub desktop_launch: bool,
+
     /// Crash recovery mechanism to use if we detect the parent process terminated.
     #[cfg(enable_crash_recovery)]
     #[arg(long = "crash-recovery-mechanism", value_enum, requires = "ParentOpts")]

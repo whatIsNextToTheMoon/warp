@@ -1315,6 +1315,15 @@ fn get_primary_window(
     non_quake_mode_windows.next()
 }
 
+/// Brings an existing Warp window forward when the desktop launcher is activated.
+pub(crate) fn activate_existing_instance(ctx: &mut AppContext) {
+    if let Some(window_id) = get_primary_window(ctx.windows().frontmost_window_id(), ctx) {
+        ctx.windows().show_window_and_focus_app(window_id);
+    } else {
+        ctx.dispatch_global_action("root_view:open_new", &());
+    }
+}
+
 /// What `open_file` should do with an incoming `file://` URL.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OpenFileAction {
