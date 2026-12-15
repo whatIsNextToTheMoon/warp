@@ -15,6 +15,12 @@
 
 为兼容上游现有模拟云测试，`warp_features/test-util` 允许测试使用云逻辑；本地模式回归测试用线程局部门禁关闭云功能。发行构建不启用此测试 feature。HTTP / WebSocket 测试始终禁止访问真实 Warp 服务。
 
+## 桌面通知声音（Linux）
+
+在设置中搜索「通知声音」，开启「接收来自 Warp 的桌面通知」并勾选「播放通知声音」。声音跟随桌面通知，沿用已有的任务完成、报错和等待处理规则。若希望 Warp 在前台时也提醒 Codex 完成或报错，请同时勾选对应的前台提醒选项。「使用可听铃声」单独控制终端 BEL。
+
+默认使用系统主题的 `message-new-instant`。要更换音效，可在 `~/.config/warp-oss/settings.toml` 的 `[notifications]` 段中设置 `sound_file = "/usr/share/sounds/freedesktop/stereo/complete.oga"`。使用本地文件的绝对路径，留空或文件不存在时使用系统主题。实际播放由桌面通知服务控制，受系统静音、勿扰和音频格式支持影响。
+
 ## 手机通过 SSH 接入（Linux）
 
 在桌面 Warp 设置里搜索 `attach`，开启「允许通过本机 SSH 接入 CLI 会话」。默认关闭。保持 Warp 打开，手机用同一个 Linux 用户登录电脑，执行 `warp-oss attach`。也可以直接运行 `ssh -t 用户名@电脑地址 warp-oss attach`。

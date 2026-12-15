@@ -17,6 +17,7 @@ pub struct UserNotification {
     default_action_label: Option<String>,
     // Whether to play sound with the notification.
     play_sound: bool,
+    sound_file: Option<String>,
 }
 
 impl UserNotification {
@@ -29,13 +30,7 @@ impl UserNotification {
     pub const MAX_BODY_LENGTH: usize = 120;
 
     pub fn new(title: String, body: String, data: Option<String>) -> Self {
-        Self {
-            title,
-            body,
-            data,
-            default_action_label: None,
-            play_sound: true,
-        }
+        Self::new_with_sound(title, body, data, true)
     }
 
     pub fn new_with_sound(
@@ -50,7 +45,14 @@ impl UserNotification {
             data,
             default_action_label: None,
             play_sound,
+            sound_file: None,
         }
+    }
+
+    /// Override the desktop theme sound on platforms that support sound files.
+    pub fn with_sound_file(mut self, path: &str) -> Self {
+        self.sound_file = (!path.is_empty()).then(|| path.to_owned());
+        self
     }
 
     pub fn with_data(mut self, data: impl Into<String>) -> Self {
@@ -81,6 +83,10 @@ impl UserNotification {
 
     pub fn play_sound(&self) -> bool {
         self.play_sound
+    }
+
+    pub fn sound_file(&self) -> Option<&str> {
+        self.sound_file.as_deref()
     }
 }
 

@@ -16406,19 +16406,19 @@ impl Workspace {
                 };
 
                 if let Ok(notification_data_str) = serde_json::to_string(&notification_data) {
-                    // Read the notification sound setting from SessionSettings
-                    let play_sound = SessionSettings::as_ref(ctx)
-                        .notifications
-                        .play_notification_sound;
+                    let settings = SessionSettings::as_ref(ctx);
+                    let content = UserNotification::new_with_sound(
+                        notification.title.to_string(),
+                        notification.body.to_string(),
+                        Some(notification_data_str),
+                        settings.notifications.should_play_sound(),
+                    )
+                    .with_default_action_label(crate::i18n::ui_str("Open"));
+                    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+                    let content = content.with_sound_file(settings.notification_sound_file.value());
 
                     ctx.send_desktop_notification(
-                        UserNotification::new_with_sound(
-                            notification.title.to_string(),
-                            notification.body.to_string(),
-                            Some(notification_data_str),
-                            play_sound,
-                        )
-                        .with_default_action_label(crate::i18n::ui_str("Open")),
+                        content,
                         move |workspace, notification_error, ctx| {
                             // Log to sentry if unknown error
                             if let NotificationSendError::Other { error_message } =

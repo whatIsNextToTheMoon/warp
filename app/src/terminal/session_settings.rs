@@ -98,6 +98,17 @@ pub struct NotificationsSettings {
     pub play_notification_sound: bool,
 }
 
+impl NotificationsSettings {
+    pub(crate) fn should_play_sound(&self) -> bool {
+        // Raw OSC notifications can arrive even when Warp notifications are off.
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        if self.mode != NotificationsMode::Enabled {
+            return false;
+        }
+        self.play_notification_sound
+    }
+}
+
 impl Default for NotificationsSettings {
     fn default() -> Self {
         Self {
@@ -357,6 +368,16 @@ define_settings_group!(SessionSettings, settings: [
         max_table_depth: 1,
         description: "Notification preferences for terminal events.",
     }
+    notification_sound_file: NotificationSoundFile {
+        type: String,
+        default: String::new(),
+        supported_platforms: SupportedPlatforms::LINUX,
+        sync_to_cloud: SyncToCloud::Never,
+        surface: settings::SettingSurfaces::GUI,
+        private: false,
+        toml_path: "notifications.sound_file",
+        description: "Absolute path to a sound file. Leave empty to use the desktop theme.",
+    }
     // This is a legacy setting that we no longer allow users to toggle after
     // context chips were introduced. We keep it only to respect users who
     // had previously disabled the dirty files chip via this setting.
@@ -447,3 +468,7 @@ settings::macros::implement_setting_for_enum!(
     max_table_depth: 1,
     description: "Controls the working directory used when opening new sessions.",
 );
+
+#[cfg(all(test, any(target_os = "linux", target_os = "freebsd")))]
+#[path = "session_settings_tests.rs"]
+mod tests;

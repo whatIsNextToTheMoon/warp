@@ -400,7 +400,7 @@ pub fn init_actions_from_parent_view<T: Action + Clone>(
                 .is_supported_on_current_platform(),
         ),
     );
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "freebsd"))]
     toggle_binding_pairs.push(
         ToggleSettingActionPair::new(
             "notification sounds",
@@ -1447,7 +1447,7 @@ struct MouseStateHandles {
     focused_codex_task_completed_notifications_checkbox: MouseStateHandle,
     agent_needs_attention_notifications_checkbox: MouseStateHandle,
     agent_in_app_notifications_switch: SwitchStateHandle,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "freebsd"))]
     notification_sound_checkbox: MouseStateHandle,
     change_keybinding: MouseStateHandle,
     global_hotkey_link: MouseStateHandle,
@@ -5380,7 +5380,15 @@ impl SettingsWidget for DesktopNotificationsWidget {
     type View = FeaturesPageView;
 
     fn search_terms(&self) -> &str {
-        "desktop notifications"
+        if cfg!(any(
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "freebsd"
+        )) {
+            "desktop notifications play notification sounds 桌面通知 播放通知声音 消息通知响铃 提示音"
+        } else {
+            "desktop notifications 桌面通知"
+        }
     }
 
     fn render(
@@ -5465,17 +5473,14 @@ impl SettingsWidget for DesktopNotificationsWidget {
                         .clone(),
                     appearance,
                 ),
-                // Add notification sound toggle only on macOS
-                #[cfg(target_os = "macos")]
-                {
-                    view.render_notification_toggle(
-                        session_settings.notifications.play_notification_sound,
-                        "Play notification sounds",
-                        FeaturesPageAction::ToggleNotificationSound,
-                        view.button_mouse_states.notification_sound_checkbox.clone(),
-                        appearance,
-                    )
-                },
+                #[cfg(any(target_os = "macos", target_os = "linux", target_os = "freebsd"))]
+                view.render_notification_toggle(
+                    session_settings.notifications.play_notification_sound,
+                    "Play notification sounds",
+                    FeaturesPageAction::ToggleNotificationSound,
+                    view.button_mouse_states.notification_sound_checkbox.clone(),
+                    appearance,
+                ),
             ];
 
             column.add_child(render_group(toggles, appearance));
@@ -8118,3 +8123,10 @@ impl SettingsWidget for AsyncFindWidget {
         )
     }
 }
+
+#[cfg(all(
+    test,
+    any(target_os = "macos", target_os = "linux", target_os = "freebsd")
+))]
+#[path = "features_page_tests.rs"]
+mod tests;

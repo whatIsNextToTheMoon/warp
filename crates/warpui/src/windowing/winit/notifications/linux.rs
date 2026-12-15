@@ -1,10 +1,34 @@
+use std::path::Path;
+
 use futures::FutureExt;
+use notify_rust::{Hint, Notification};
 use winit::event_loop::EventLoopProxy;
 
-use crate::notification::{NotificationResponse, NotificationSendError};
 use crate::WindowId;
+use crate::notification::{NotificationResponse, NotificationSendError, UserNotification};
 use crate::windowing::winit::app::CustomEvent;
 use crate::windowing::winit::notifications::NotificationInfo;
+
+fn build_notification(content: &UserNotification) -> Notification {
+    let mut notification = Notification::new();
+    notification.summary(content.title()).body(content.body());
+    if let Some(label) = content.default_action_label() {
+        notification.action("default", label);
+    }
+
+    // Let the desktop apply its own per-app mute and Do Not Disturb policy.
+    if !content.play_sound() {
+        notification.hint(Hint::SuppressSound(true));
+    } else if let Some(file) = content.sound_file()
+        && Path::new(file).is_absolute()
+        && Path::new(file).is_file()
+    {
+        notification.hint(Hint::SoundFile(file.to_owned()));
+    } else {
+        notification.sound_name("message-new-instant");
+    }
+    notification
+}
 
 pub(super) async fn send_notification(
     notification_info: NotificationInfo,
@@ -16,14 +40,7 @@ pub(super) async fn send_notification(
         on_error,
     } = notification_info;
 
-    let mut notification = notify_rust::Notification::new();
-    notification
-        .summary(notification_content.title())
-        .body(notification_content.body());
-    if let Some(label) = notification_content.default_action_label() {
-        notification.action("default", label);
-    }
-
+    let notification = build_notification(&notification_content);
     let sent_date = crate::time::get_current_time().naive_utc();
     let notification_data = notification_content.data().map(str::to_owned);
     let action_proxy = proxy.clone();
@@ -78,3 +95,7 @@ pub(super) async fn send_notification(
         })
         .await
 }
+
+#[cfg(test)]
+#[path = "linux_tests.rs"]
+mod tests;
