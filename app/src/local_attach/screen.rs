@@ -32,17 +32,18 @@ pub(super) struct Frame {
 #[derive(Default)]
 pub(super) struct Screen {
     size: Option<Size>,
-    lines: Vec<String>,
+    rows: Vec<Vec<Cell>>,
 }
 
 pub(super) struct Snapshot {
-    rows: Vec<Vec<Cell>>,
+    size: Size,
+    rows: Vec<(usize, Vec<Cell>)>,
     cursor: Option<(u16, u16)>,
     modes: Modes,
 }
 
-impl Snapshot {
-    pub fn capture(model: &TerminalModel, size: Size) -> Self {
+impl Screen {
+    pub fn capture(&self, model: &TerminalModel, size: Size) -> Snapshot {
         let grid = if model.is_alt_screen_active() {
             model.alt_screen().grid_handler()
         } else {
@@ -59,13 +60,24 @@ impl Snapshot {
             && point.col < size.cols as usize)
             .then(|| (point.col as u16, (point.row - start) as u16));
         let has_secrets = grid.num_secrets_obfuscated() > 0;
-        let mut rows = Vec::with_capacity(size.rows as usize);
+        let previous = if self.size == Some(size) {
+            self.rows.as_slice()
+        } else {
+            &[]
+        };
+        let mut rows = Vec::new();
         for i in 0..size.rows as usize {
+            let old = previous.get(i).map(Vec::as_slice);
             let mut cells = Vec::new();
             if i < grid.visible_rows()
                 && let Some(row) = grid.row(start + i)
             {
                 let len = row.len().min(size.cols as usize);
+                // Secret ranges can change without any edits to the underlying cells. Cached rows
+                // never contain HIDDEN cells, so those cannot match on this fast path either.
+                if !has_secrets && old == Some(&row[..len]) {
+                    continue;
+                }
                 cells.extend_from_slice(&row[..len]);
                 for (col, cell) in cells.iter_mut().enumerate() {
                     if cell.flags.contains(Flags::HIDDEN)
@@ -78,9 +90,12 @@ impl Snapshot {
                     }
                 }
             }
-            rows.push(cells);
+            if old != Some(cells.as_slice()) {
+                rows.push((i, cells));
+            }
         }
-        Self {
+        Snapshot {
+            size,
             rows,
             cursor,
             modes: Modes {
@@ -95,25 +110,16 @@ impl Snapshot {
             },
         }
     }
-}
 
-impl Screen {
-    pub fn update(&mut self, size: Size, snapshot: Snapshot) -> Frame {
-        if self.size != Some(size) {
-            self.size = Some(size);
-            self.lines.clear();
+    pub fn update(&mut self, snapshot: Snapshot) -> Frame {
+        if self.size != Some(snapshot.size) {
+            self.size = Some(snapshot.size);
+            self.rows.resize_with(snapshot.size.rows.into(), Vec::new);
         }
-        let mut changes = Vec::new();
-        for (index, cells) in snapshot.rows.iter().enumerate() {
-            let line = render_line(cells);
-            if self.lines.get(index) != Some(&line) {
-                if index == self.lines.len() {
-                    self.lines.push(line.clone());
-                } else {
-                    self.lines[index] = line.clone();
-                }
-                changes.push((index as u16, line));
-            }
+        let mut changes = Vec::with_capacity(snapshot.rows.len());
+        for (index, cells) in snapshot.rows {
+            changes.push((index as u16, render_line(&cells)));
+            self.rows[index] = cells;
         }
         Frame {
             changes,

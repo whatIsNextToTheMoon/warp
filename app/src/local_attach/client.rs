@@ -129,8 +129,11 @@ pub(crate) fn run(list: bool, session: Option<u64>) -> Result<()> {
     ui.select(session, &mut connection)?;
     let mut last_list = Instant::now();
     let mut last_keepalive = Instant::now();
+    let mut refresh = Refresh::default();
+    let mut pending = None;
+    let mut sync_now = true;
     while !stopped.load(Ordering::Relaxed) {
-        if last_list.elapsed() >= Duration::from_secs(1) {
+        if !sync_now && pending.is_none() && last_list.elapsed() >= Duration::from_secs(1) {
             ui.refresh(Connection::list()?);
             last_list = Instant::now();
         }
@@ -141,20 +144,102 @@ pub(crate) fn run(list: bool, session: Option<u64>) -> Result<()> {
             );
             last_keepalive = Instant::now();
         }
-        ui.paint(&mut connection)?;
-        let wait = if ui.active.is_some() { 60 } else { 250 };
-        if !event::poll(Duration::from_millis(wait))? {
+        let start = Instant::now();
+        let sync = ui.active.is_some() && (sync_now || refresh.wait(start).is_zero());
+        if sync || ui.redraw {
+            let changed = ui.paint(&mut connection, sync)?;
+            if sync {
+                refresh.record(start, sync_now, changed);
+            }
+        }
+        sync_now = false;
+        let wait = if ui.active.is_some() {
+            refresh.wait(Instant::now())
+        } else {
+            Duration::from_millis(250)
+        };
+        let next = if let Some(next) = pending.take() {
+            next
+        } else if let Some(next) = read_event(wait)? {
+            next
+        } else {
+            continue;
+        };
+        if ui.active.is_some()
+            && !ui.prefix
+            && let Some(c) = text_key(&next)
+        {
+            pending = ui.batch_text(c, || read_event(Duration::ZERO))?;
+            sync_now = true;
             continue;
         }
-        match ui.event(event::read()?)? {
+        let size = ui.size;
+        match ui.event(next)? {
             Action::Detach => break,
-            Action::Select(id) => ui.select(id, &mut connection)?,
-            Action::Input(input) => ui.input = input,
-            Action::None => {}
+            Action::Select(id) => {
+                ui.select(id, &mut connection)?;
+                sync_now = true;
+            }
+            Action::Input(input) => {
+                ui.input = input;
+                sync_now = true;
+            }
+            Action::None => sync_now = ui.size != size,
         }
     }
     connection.send(Request::Close)?;
     Ok(())
+}
+
+fn read_event(wait: Duration) -> io::Result<Option<Event>> {
+    event::poll(wait)?.then(event::read).transpose()
+}
+
+fn text_key(event: &Event) -> Option<char> {
+    if let Event::Key(KeyEvent {
+        code: KeyCode::Char(c),
+        modifiers,
+        kind,
+        ..
+    }) = event
+        && *kind != KeyEventKind::Release
+        && KeyModifiers::SHIFT.contains(*modifiers)
+        && !c.is_control()
+    {
+        Some(*c)
+    } else {
+        None
+    }
+}
+
+const MAX_BATCH_KEYS: usize = 256;
+
+#[derive(Default)]
+struct Refresh {
+    next: Option<Instant>,
+    active_until: Option<Instant>,
+}
+
+impl Refresh {
+    fn record(&mut self, start: Instant, interactive: bool, changed: bool) {
+        if interactive || changed {
+            self.active_until = Some(start + Duration::from_millis(160));
+        }
+        let interval = if interactive {
+            6
+        } else if self.active_until.is_some_and(|end| start < end) {
+            16
+        } else {
+            60
+        };
+        // Include the round trip in the frame budget, even when the GUI thread is busy.
+        self.next = Some(start + Duration::from_millis(interval));
+    }
+
+    fn wait(&self, now: Instant) -> Duration {
+        self.next
+            .map_or(Duration::ZERO, |next| next.saturating_duration_since(now))
+    }
 }
 
 #[derive(PartialEq, Debug)]
@@ -181,6 +266,25 @@ struct Ui {
 }
 
 impl Ui {
+    // Leave the first non-text event untouched until this pane has received its input.
+    fn batch_text(
+        &mut self,
+        first: char,
+        mut ready: impl FnMut() -> io::Result<Option<Event>>,
+    ) -> io::Result<Option<Event>> {
+        self.input
+            .extend_from_slice(first.encode_utf8(&mut [0; 4]).as_bytes());
+        for _ in 1..MAX_BATCH_KEYS {
+            let Some(event) = ready()? else { break };
+            let Some(c) = text_key(&event) else {
+                return Ok(Some(event));
+            };
+            self.input
+                .extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
+        }
+        Ok(None)
+    }
+
     fn new(sessions: Vec<Session>, size: Size) -> Self {
         Self {
             sessions,
@@ -431,9 +535,9 @@ impl Ui {
         }
     }
 
-    fn paint(&mut self, connection: &mut Connection) -> Result<()> {
+    fn paint(&mut self, connection: &mut Connection, sync: bool) -> Result<bool> {
         let mut out = Vec::new();
-        if let Some(id) = self.active {
+        if sync && let Some(id) = self.active {
             let request = Request::Sync {
                 id,
                 size: self.size,
@@ -458,6 +562,7 @@ impl Ui {
                 _ => bail!("无法读取会话画面"),
             }
         }
+        let changed = !out.is_empty();
         if self.redraw {
             if self.active.is_none() {
                 self.paint_list(&mut out)?;
@@ -486,7 +591,7 @@ impl Ui {
             stdout.write_all(&out)?;
             stdout.flush()?;
         }
-        Ok(())
+        Ok(changed)
     }
 
     fn paint_list(&self, out: &mut Vec<u8>) -> Result<()> {

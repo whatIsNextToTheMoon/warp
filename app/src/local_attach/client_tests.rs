@@ -1,8 +1,10 @@
+use std::time::{Duration, Instant};
+
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 
-use super::{Action, Session, Size, Ui, button, fit, fit_tail};
+use super::{Action, MAX_BATCH_KEYS, Refresh, Session, Size, Ui, button, fit, fit_tail};
 
 fn session(id: u64, title: &str) -> Session {
     Session {
@@ -135,4 +137,80 @@ fn local_attach_duplicate_resize_keeps_incremental_frame() {
     ui.redraw = false;
     ui.event(Event::Resize(32, 7)).unwrap();
     assert!(!ui.redraw);
+}
+
+#[test]
+fn local_attach_batch_stops_before_switch_and_keeps_following_text_for_next_pane() {
+    let mut ui = list();
+    ui.active = Some(8);
+    let prefix = Event::Key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    let mut queued = [
+        Event::Key(key(KeyCode::Char('宽'))),
+        prefix.clone(),
+        Event::Key(key(KeyCode::Char('n'))),
+        Event::Key(key(KeyCode::Char('z'))),
+    ]
+    .into_iter();
+    let pending = ui.batch_text('a', || Ok(queued.next())).unwrap();
+    assert_eq!(ui.input, "a宽".as_bytes());
+    assert_eq!(pending, Some(prefix));
+    assert_eq!(ui.event(pending.unwrap()).unwrap(), Action::None);
+    assert_eq!(
+        ui.event(queued.next().unwrap()).unwrap(),
+        Action::Select(Some(15))
+    );
+    assert_eq!(queued.next(), Some(Event::Key(key(KeyCode::Char('z')))));
+}
+
+#[test]
+fn local_attach_batch_preserves_control_and_non_text_boundaries() {
+    let mut ui = list();
+    ui.active = Some(8);
+    let interrupt = Event::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    for boundary in [
+        interrupt.clone(),
+        Event::Key(key(KeyCode::Enter)),
+        Event::Paste("paste".into()),
+        Event::Resize(80, 24),
+        mouse(MouseEventKind::Down(MouseButton::Left), 30, 6),
+    ] {
+        ui.input.clear();
+        let pending = ui.batch_text('x', || Ok(Some(boundary.clone()))).unwrap();
+        assert_eq!(ui.input, b"x");
+        assert_eq!(pending, Some(boundary));
+    }
+    assert_eq!(ui.event(interrupt).unwrap(), Action::Input(vec![3]));
+}
+
+#[test]
+fn local_attach_batch_limits_ready_keys_without_consuming_the_next_one() {
+    let mut ui = list();
+    ui.active = Some(8);
+    let mut queued = std::iter::repeat_n(Event::Key(key(KeyCode::Char('x'))), MAX_BATCH_KEYS);
+    assert!(ui.batch_text('x', || Ok(queued.next())).unwrap().is_none());
+    assert_eq!(ui.input, vec![b'x'; MAX_BATCH_KEYS]);
+    assert_eq!(queued.len(), 1);
+}
+
+#[test]
+fn local_attach_refresh_accounts_for_capture_time_and_backs_off_when_idle() {
+    let mut refresh = Refresh::default();
+    let start = Instant::now();
+    assert!(refresh.wait(start).is_zero());
+    refresh.record(start, true, false);
+    assert!(refresh.wait(start + Duration::from_millis(8)).is_zero());
+    let frame = start + Duration::from_millis(10);
+    refresh.record(frame, false, true);
+    assert_eq!(
+        refresh.wait(frame + Duration::from_millis(10)),
+        Duration::from_millis(6)
+    );
+    refresh.record(frame + Duration::from_millis(16), false, false);
+    assert_eq!(
+        refresh.wait(frame + Duration::from_millis(16)),
+        Duration::from_millis(16)
+    );
+    let idle = start + Duration::from_secs(1);
+    refresh.record(idle, false, false);
+    assert_eq!(refresh.wait(idle), Duration::from_millis(60));
 }

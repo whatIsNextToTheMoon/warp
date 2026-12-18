@@ -4,6 +4,7 @@ use std::os::unix::fs::{FileTypeExt as _, PermissionsExt as _};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
 
 use anyhow::{Context as _, Result, ensure};
 use nix::unistd::geteuid;
@@ -11,7 +12,7 @@ use parking_lot::FairMutex;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::runtime::{Builder, Runtime};
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, oneshot};
 use tokio::time::timeout;
 use warp_terminal::local_tty::event_loop::ActiveTerminal as _;
 use warp_terminal::model::BlockId;
@@ -22,7 +23,7 @@ use warpui::{
     WeakViewHandle,
 };
 
-use super::screen::{Screen, Snapshot};
+use super::screen::Screen;
 use super::{
     MAX_REQUEST, MAX_RESPONSE, Reply, Request, Session, Size, TIMEOUT, decode, encode, label,
     socket_path,
@@ -34,6 +35,8 @@ use crate::terminal::{CLIAgent, TerminalManager, TerminalModel, TerminalView};
 use crate::workspace::Workspace;
 
 type LocalManager = local_tty::TerminalManager<TerminalView>;
+
+const ECHO_WAIT: Duration = Duration::from_millis(16);
 
 struct Listener {
     path: PathBuf,
@@ -142,14 +145,19 @@ async fn serve(
                 model,
                 target,
                 size,
+                output,
             } => {
+                // PTY writes are queued. Give the application one frame to echo before sampling.
+                if let Some(output) = output {
+                    let _ = timeout(ECHO_WAIT, output).await;
+                }
                 let snapshot = {
                     let model = model.lock();
                     (target.live.load(Ordering::Acquire) && model.accepts_local_input(&target))
-                        .then(|| Snapshot::capture(&model, size))
+                        .then(|| screen.capture(&model, size))
                 };
                 match snapshot {
-                    Some(snapshot) => Reply::Frame(screen.update(size, snapshot)),
+                    Some(snapshot) => Reply::Frame(screen.update(snapshot)),
                     None => {
                         spawner
                             .spawn(move |server, ctx| server.release_for(client, ctx))
@@ -173,6 +181,7 @@ enum Response {
         model: Arc<FairMutex<TerminalModel>>,
         target: LocalInputTarget,
         size: Size,
+        output: Option<oneshot::Receiver<()>>,
     },
 }
 
@@ -193,6 +202,7 @@ struct Pane {
 struct Selection {
     pane: Pane,
     target: LocalInputTarget,
+    size: Option<Size>,
 }
 
 impl Selection {
@@ -202,10 +212,19 @@ impl Selection {
             foreground: pane.key.foreground,
             live: Arc::new(AtomicBool::new(true)),
         };
-        Self { pane, target }
+        Self {
+            pane,
+            target,
+            size: None,
+        }
     }
 
-    fn sync(&self, size: Size, input: Vec<u8>, ctx: &mut ModelContext<Server>) -> Option<Response> {
+    fn sync(
+        &mut self,
+        size: Size,
+        input: Vec<u8>,
+        ctx: &mut ModelContext<Server>,
+    ) -> Option<Response> {
         let handle = self.pane.view.upgrade(ctx)?;
         let manager = self.pane.manager.upgrade(ctx)?;
         let view = handle.as_ref(ctx);
@@ -213,9 +232,6 @@ impl Selection {
             return None;
         }
         let model = view.model.clone();
-        if !model.lock().accepts_local_input(&self.target) {
-            return None;
-        }
         let manager = manager
             .as_ref(ctx)
             .as_any()
@@ -224,20 +240,37 @@ impl Selection {
             return None;
         }
         let sent = !input.is_empty();
-        let ctrl_c = input == [3] || input == b"\x1b[99;5u";
-        if sent && !manager.write_local_input(self.target.clone(), input) {
-            return None;
-        }
-        handle.update(ctx, |view, ctx| {
-            view.set_local_attach_size(Some((size.rows.into(), size.cols.into())), ctx);
-            if sent {
-                view.local_attach_input_sent(ctrl_c, ctx);
+        let resize = self.size != Some(size);
+        let mut output = None;
+        if sent || resize {
+            {
+                let mut model = model.lock();
+                if !model.accepts_local_input(&self.target) {
+                    return None;
+                }
+                if sent {
+                    output = Some(model.next_local_attach_output());
+                }
             }
-        });
+            let ctrl_c = input == [3] || input == b"\x1b[99;5u";
+            if sent && !manager.write_local_input(self.target.clone(), input) {
+                return None;
+            }
+            handle.update(ctx, |view, ctx| {
+                if resize {
+                    view.set_local_attach_size(Some((size.rows.into(), size.cols.into())), ctx);
+                }
+                if sent {
+                    view.local_attach_input_sent(ctrl_c, ctx);
+                }
+            });
+            self.size = Some(size);
+        }
         Some(Response::Capture {
             model,
             target: self.target.clone(),
             size,
+            output,
         })
     }
 }
@@ -361,7 +394,7 @@ impl Server {
                     self.owner == Some(client) && size.valid(),
                     "invalid attach request"
                 );
-                if let Some(selection) = &self.selected
+                if let Some(selection) = &mut self.selected
                     && selection.pane.info.id == id
                 {
                     if let Some(response) = selection.sync(size, input, ctx) {

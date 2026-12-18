@@ -17,11 +17,15 @@ import time
 import tty
 
 
+BURST = b"0123456789abcdef" * 2
+
+
 def fixture():
     executable = Path(sys.argv[0])
     tty.setraw(0)
     os.write(1, b"\x1b[?1049h\x1b[2J")
     previous = None
+    received = bytearray()
     while True:
         size = os.get_terminal_size()
         if size != previous:
@@ -38,6 +42,9 @@ def fixture():
                 return
             with executable.with_suffix(".input").open("ab") as log:
                 log.write(data)
+            received.extend(data)
+            if received == BURST:
+                os.write(1, b"\x1b[3;1Hburst-received")
 
 
 def verify_local_attach(binary, environment, process, output, shell_ready, wait_for):
@@ -123,18 +130,19 @@ def verify_local_attach(binary, environment, process, output, shell_ready, wait_
     try:
         expect(b"codex-42x17")
         check_desktop_size("claude")
-        os.write(fd, b"x")
-        wait_for(lambda: (output / "codex.input").exists() and b"x" in (output / "codex.input").read_bytes(),
-                 process, "Codex input")
+        start = time.monotonic()
+        os.write(fd, BURST)
+        expect(b"burst-received")
+        print(f"Attach 32-key echo: {(time.monotonic() - start) * 1000:.1f} ms", flush=True)
         check_desktop_size("claude")
-        os.write(fd, b"\x02n")
+        tail = "x中文".encode()
+        os.write(fd, tail + b"\x02ny")
         expect(b"claude-42x17")
         wait_for_restoration("codex")
-        os.write(fd, b"y")
         wait_for(lambda: (output / "claude.input").exists() and b"y" in (output / "claude.input").read_bytes(),
                  process, "Claude input")
-        if b"y" in (output / "codex.input").read_bytes():
-            raise RuntimeError("Input went to the previous pane")
+        if (output / "codex.input").read_bytes() != BURST + tail or (output / "claude.input").read_bytes() != b"y":
+            raise RuntimeError("Input dropped, duplicated or sent to the wrong pane during switch")
         check_desktop_size("codex")
         os.write(fd, b"\x02d")
         wait_for_restoration("claude")

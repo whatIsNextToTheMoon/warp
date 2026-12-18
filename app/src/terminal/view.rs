@@ -18070,7 +18070,9 @@ impl TerminalView {
                 sessions.observe_ctrl_c_write(self.view_id, ctx);
             });
         }
-        self.clear_selected_blocks(ctx);
+        if !self.selected_blocks.is_empty() || self.agent_transcript_selection.is_some() {
+            self.clear_selected_blocks(ctx);
+        }
         self.update_scroll_position_locking(ScrollPositionUpdate::AfterWriteUserBytesToPty, ctx);
     }
 

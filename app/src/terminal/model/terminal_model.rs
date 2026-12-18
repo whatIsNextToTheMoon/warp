@@ -407,6 +407,8 @@ pub struct TerminalModel {
     override_colors: color::OverrideList,
 
     pub(crate) event_proxy: ChannelEventListener,
+    #[cfg(target_os = "linux")]
+    local_attach_output: Option<tokio::sync::oneshot::Sender<()>>,
 
     /// The pending `SSHValue`, if any, of the active session. This is a temporary value that's
     /// stored between when an SSH connection is initiated (the `SSH` hook executed on the local
@@ -1097,6 +1099,8 @@ impl TerminalModel {
             colors,
             override_colors: color::OverrideList::empty(),
             event_proxy,
+            #[cfg(target_os = "linux")]
+            local_attach_output: None,
             pending_ssh_wrapper_session: None,
             pending_shell_launch_data: None,
             active_shell_launch_data: None,
@@ -1267,6 +1271,13 @@ impl TerminalModel {
             is_inverted,
             obfuscate_secrets,
         )
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn next_local_attach_output(&mut self) -> tokio::sync::oneshot::Receiver<()> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.local_attach_output = Some(tx);
+        rx
     }
 
     pub fn set_ordered_terminal_events_for_shared_session_tx(
@@ -3423,6 +3434,11 @@ impl ansi::Handler for TerminalModel {
     }
 
     fn on_finish_byte_processing(&mut self, input: &ansi::ProcessorInput<'_>) {
+        #[cfg(target_os = "linux")]
+        if let Some(tx) = self.local_attach_output.take() {
+            let _ = tx.send(());
+        }
+
         if let Some(SshLogin {
             notification_state, ..
         }) = &self.notify_on_end_of_ssh_login
