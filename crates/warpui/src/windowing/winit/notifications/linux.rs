@@ -2,9 +2,9 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
 
+use async_io::Timer;
 use futures::StreamExt;
 use futures::future::{Either, select};
-use futures_timer::Delay;
 use notify_rust::{Hint, Notification};
 use winit::event_loop::EventLoopProxy;
 use zbus::zvariant::Value;
@@ -90,7 +90,7 @@ async fn show_gnome(notification: &Notification) -> zbus::Result<bool> {
         }
         false
     };
-    match select(Box::pin(action), Delay::new(GNOME_TIMEOUT)).await {
+    match select(Box::pin(action), Timer::after(GNOME_TIMEOUT)).await {
         Either::Left((clicked, _)) => Ok(clicked),
         Either::Right(_) => {
             if let Err(error) = proxy.call::<_, _, ()>("CloseNotification", &(id,)).await {
