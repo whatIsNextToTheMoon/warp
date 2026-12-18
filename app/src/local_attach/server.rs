@@ -545,6 +545,7 @@ fn status(id: EntityId, ctx: &AppContext) -> &'static str {
         Some(CodexStatus::Working) => "执行中",
         Some(CodexStatus::Done) => "完成",
         Some(CodexStatus::Blocked) => "等待输入",
+        Some(CodexStatus::Question) => "等待回答",
         Some(CodexStatus::Error) => "出错",
         Some(CodexStatus::Clear) | None => {
             match sessions.session(id).map(|session| &session.status) {

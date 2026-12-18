@@ -16,6 +16,71 @@ use crate::ai::blocklist::InputConfig;
 use crate::terminal::CLIAgent;
 
 #[test]
+fn codex_status_notification_uses_project_and_an_action_when_output_is_missing() {
+    let context = CLIAgentSessionContext {
+        response: Some("  ".into()),
+        ..Default::default()
+    };
+    let (title, body) = context.codex_completion(Some("example"));
+    assert!(title.contains("example"));
+    assert!(!body.trim().is_empty());
+    assert!(!body.contains("Latest output"));
+}
+
+#[test]
+fn codex_status_notification_preserves_a_real_response_and_bounds_unicode() {
+    let context = CLIAgentSessionContext {
+        query: Some("test".into()),
+        response: Some("  hello\nworld ".into()),
+        ..Default::default()
+    };
+    assert_eq!(context.codex_completion(None).1, "hello world");
+    let long = "字".repeat(400);
+    let context = CLIAgentSessionContext {
+        response: Some(long.clone()),
+        ..Default::default()
+    };
+    let (title, body) = context.codex_completion(Some(&long));
+    assert!(title.chars().count() <= warpui::notification::UserNotification::MAX_TITLE_LENGTH);
+    assert!(body.chars().count() <= warpui::notification::UserNotification::MAX_BODY_LENGTH);
+}
+
+#[test]
+fn codex_status_question_and_late_response_stay_in_their_turn() {
+    use warp_terminal::model::ansi::CodexStatus;
+    App::test((), |mut app| async move {
+        let model = app.add_singleton_model(|_| CLIAgentSessionsModel::new());
+        let id = EntityId::new();
+        model.update(&mut app, |m, ctx| {
+            let mut session = cli_agent_session(CLIAgentSessionStatus::InProgress, false);
+            session.agent = CLIAgent::Codex;
+            m.set_session(id, session, ctx);
+            m.update_codex_status(id, CodexStatus::Working, ctx);
+            m.update_codex_status(id, CodexStatus::Question, ctx);
+            assert!(matches!(
+                m.session(id).unwrap().status,
+                CLIAgentSessionStatus::Blocked {
+                    source: BlockedSource::QuestionAsked,
+                    ..
+                }
+            ));
+            m.update_codex_status(id, CodexStatus::Working, ctx);
+            m.update_codex_status(id, CodexStatus::Done, ctx);
+            let mut stop = rich_event(CLIAgentEventType::Stop);
+            stop.agent = CLIAgent::Codex;
+            stop.payload.response = Some("done".into());
+            m.update_from_event(id, &stop, ctx);
+            assert_eq!(
+                m.session(id).unwrap().session_context.response.as_deref(),
+                Some("done")
+            );
+            m.update_codex_status(id, CodexStatus::Working, ctx);
+            assert!(m.session(id).unwrap().session_context.response.is_none());
+        });
+    });
+}
+
+#[test]
 fn codex_status_fallback_cannot_overwrite_failure_or_cancellation() {
     use warp_terminal::model::ansi::CodexStatus;
     App::test((), |mut app| async move {

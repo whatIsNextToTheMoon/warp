@@ -17,9 +17,11 @@
 
 ## 桌面通知声音（Linux）
 
-在设置中搜索「通知声音」，开启「接收来自 Warp 的桌面通知」并勾选「播放通知声音」。声音跟随桌面通知，沿用已有的任务完成、报错和等待处理规则。若希望 Warp 在前台时也提醒 Codex 完成或报错，请同时勾选对应的前台提醒选项。「使用可听铃声」单独控制终端 BEL。
+在设置中开启「接收来自 Warp 的桌面通知」和「播放通知声音」。Codex 当前正在看的分屏保持安静。开启前台提醒后，其他分屏和标签页完成或出错时用 Warp 内置提示。提问、审批和报错受「需要处理」开关控制。离开 Warp 后才发桌面通知。「使用可听铃声」单独控制终端 BEL。
 
-默认使用系统主题的 `message-new-instant`。要更换音效，可在 `~/.config/warp-oss/settings.toml` 的 `[notifications]` 段中设置 `sound_file = "/usr/share/sounds/freedesktop/stereo/complete.oga"`。使用本地文件的绝对路径，留空或文件不存在时使用系统主题。实际播放由桌面通知服务控制，受系统静音、勿扰和音频格式支持影响。
+GNOME 的系统横幅约 4 秒后由 Warp 撤回，同时从 GNOME 通知中心移除。可在 Warp 的通知列表里查看尚未被后续任务替换的提醒。声音由 Warp 独立播放，锁屏或有其他横幅时也能响。关闭系统事件声音、开启勿扰或关闭 Warp 的系统横幅或声音权限时不响。需要 gsettings 和 canberra-gtk-play、paplay、pw-play 中的一个。其他桌面环境继续由系统通知服务播放声音。
+
+默认使用系统主题的 `message-new-instant`。要更换音效，可在 `~/.config/warp-oss/settings.toml` 的 `[notifications]` 段中设置 `sound_file = "/usr/share/sounds/freedesktop/stereo/complete.oga"`。使用本地文件的绝对路径，留空或文件不存在时使用系统主题。
 
 ## 手机通过 SSH 接入（Linux）
 

@@ -155,14 +155,13 @@ impl AgentNotificationsModel {
                         ctx,
                     );
                 }
+                // TerminalView combines Codex status and text before posting a single alert.
+                _ if *agent == CLIAgent::Codex => {}
                 CLIAgentSessionStatus::Success => {
                     let title = session_context
                         .display_title()
                         .unwrap_or_else(|| format!("{} completed", agent.display_name()));
-                    let message = match agent {
-                        CLIAgent::Codex => crate::i18n::ui_str("Notification from Codex"),
-                        _ => crate::i18n::ui_str("Task completed."),
-                    };
+                    let message = crate::i18n::ui_str("Task completed.");
                     let metadata = TerminalViewMetadata::lookup(*terminal_view_id, ctx);
                     self.add_notification(
                         title,
@@ -472,6 +471,34 @@ impl AgentNotificationsModel {
             .unwrap_or_default()
     }
 
+    pub(crate) fn codex_is_focused(id: EntityId, ctx: &AppContext) -> bool {
+        active_focused_terminal_id(ctx) == Some(id)
+    }
+
+    pub(crate) fn add_codex_notification(
+        &mut self,
+        terminal: &TerminalView,
+        title: String,
+        body: String,
+        category: NotificationCategory,
+        ctx: &mut ModelContext<Self>,
+    ) {
+        self.add_notification(
+            title,
+            body,
+            category,
+            NotificationSourceAgent::CLI {
+                agent: CLIAgent::Codex,
+                is_ambient: terminal.is_ambient_agent_session(ctx),
+            },
+            NotificationOrigin::CLISession(terminal.id()),
+            terminal.id(),
+            vec![],
+            terminal.current_git_branch(ctx),
+            ctx,
+        );
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn add_notification(
         &mut self,
@@ -485,7 +512,13 @@ impl AgentNotificationsModel {
         branch: Option<String>,
         ctx: &mut ModelContext<Self>,
     ) {
-        let is_visible = is_terminal_view_visible(terminal_view_id, ctx);
+        let is_visible = match agent {
+            NotificationSourceAgent::CLI {
+                agent: CLIAgent::Codex,
+                ..
+            } => Self::codex_is_focused(terminal_view_id, ctx),
+            _ => is_terminal_view_visible(terminal_view_id, ctx),
+        };
         let item = NotificationItem::new(
             title,
             message,
@@ -632,7 +665,12 @@ fn active_focused_terminal_id(app: &AppContext) -> Option<EntityId> {
         .and_then(|views| views.first().cloned())?;
 
     let workspace = workspace.as_ref(app);
-    workspace.active_terminal_id(app)
+    // A notification can originate inside an update of the terminal itself.
+    workspace
+        .active_tab_pane_group()
+        .as_ref(app)
+        .active_session_view(app)
+        .map(|view| view.id())
 }
 
 #[cfg(test)]

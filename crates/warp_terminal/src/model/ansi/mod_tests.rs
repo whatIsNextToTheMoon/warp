@@ -1251,6 +1251,8 @@ fn codex_status_only_tracks_root_records() {
     for record in [
         "state=working:app=codex",
         "state=blocked:app=codex:kind=auth",
+        "state=blocked:app=codex:kind=question",
+        "state=blocked:app=codex:kind=question:id=startup/update",
         "state=error:app=codex:id=startup/trust",
         "state=clear:id=startup/trust",
         "state=error:app=other",
@@ -1268,7 +1270,7 @@ fn codex_status_only_tracks_root_records() {
     use CodexStatus::*;
     assert_eq!(
         handler.codex_statuses,
-        [Working, Blocked, Error, Idle, Done, Clear]
+        [Working, Blocked, Question, Error, Idle, Done, Clear]
     );
     assert!(handler.pluggable_notifications.is_empty());
 }

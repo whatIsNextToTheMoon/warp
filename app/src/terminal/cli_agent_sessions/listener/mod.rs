@@ -103,6 +103,19 @@ impl CLIAgentSessionHandler for DefaultSessionListener {
     }
 }
 
+pub(crate) fn codex_request_text(body: &str) -> Option<&str> {
+    let body = body.trim();
+    [
+        "Question: ",
+        "Plan mode prompt: ",
+        "Approval requested: ",
+        "Approval requested by ",
+        "Codex wants to edit ",
+    ]
+    .into_iter()
+    .find_map(|prefix| body.strip_prefix(prefix))
+}
+
 struct Osc9FallbackSessionHandler {
     agent: CLIAgent,
 }
@@ -110,7 +123,9 @@ struct Osc9FallbackSessionHandler {
 impl Osc9FallbackSessionHandler {
     fn parse_osc9_text(agent: CLIAgent, body: &str) -> Option<CLIAgentEvent> {
         let body = body.trim();
-        if body.is_empty() {
+        // Requests may be asynchronous while the root turn is still working. The view
+        // presents them without treating them as a stop or changing the task state.
+        if body.is_empty() || (agent == CLIAgent::Codex && codex_request_text(body).is_some()) {
             return None;
         }
 
@@ -154,7 +169,9 @@ impl CLIAgentSessionHandler for Osc9FallbackSessionHandler {
         }
         // OSC 9 notifications have no title. Skip OSC 9 once the rich plugin is
         // active, otherwise we'd process both OSC 777 and OSC 9 notifications.
-        if title.is_some() || plugin_already_active {
+        if (title.is_some() && !(self.agent == CLIAgent::Codex && title == Some("Codex")))
+            || plugin_already_active
+        {
             return None;
         }
         Self::parse_osc9_text(self.agent, body)

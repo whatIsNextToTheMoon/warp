@@ -46,6 +46,7 @@ pub enum CodexStatus {
     Idle,
     Working,
     Blocked,
+    Question,
     Done,
     Error,
     Clear,
@@ -55,11 +56,13 @@ impl CodexStatus {
     fn parse(record: &[u8]) -> Option<Self> {
         let mut app = None;
         let mut state = None;
+        let mut kind = None;
         for field in str::from_utf8(record).ok()?.split(':') {
             let (key, value) = field.split_once('=')?;
             match key {
                 "app" if app.is_none() => app = Some(value),
                 "state" if state.is_none() => state = Some(value),
+                "kind" => kind = Some(value),
                 // Dialog records have independent lifetimes from the root task.
                 "id" | "app" | "state" => return None,
                 _ => {}
@@ -69,6 +72,7 @@ impl CodexStatus {
             (None | Some("codex"), "clear") => Some(Self::Clear),
             (Some("codex"), "idle") => Some(Self::Idle),
             (Some("codex"), "working") => Some(Self::Working),
+            (Some("codex"), "blocked") if kind == Some("question") => Some(Self::Question),
             (Some("codex"), "blocked") => Some(Self::Blocked),
             (Some("codex"), "done") => Some(Self::Done),
             (Some("codex"), "error") => Some(Self::Error),

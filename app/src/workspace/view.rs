@@ -16407,11 +16407,15 @@ impl Workspace {
 
                 if let Ok(notification_data_str) = serde_json::to_string(&notification_data) {
                     let settings = SessionSettings::as_ref(ctx);
+                    let play_sound = settings.notifications.should_play_sound();
+                    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+                    let play_sound =
+                        play_sound && !crate::terminal::notification_sound::play_on_gnome(ctx);
                     let content = UserNotification::new_with_sound(
                         notification.title.to_string(),
                         notification.body.to_string(),
                         Some(notification_data_str),
-                        settings.notifications.should_play_sound(),
+                        play_sound,
                     )
                     .with_default_action_label(crate::i18n::ui_str("Open"));
                     #[cfg(any(target_os = "linux", target_os = "freebsd"))]

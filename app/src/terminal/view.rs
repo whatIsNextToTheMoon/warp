@@ -2965,6 +2965,7 @@ pub struct TerminalView {
 
     pty_spawn_failed: bool,
     codex_failed_block: Option<BlockId>,
+    codex_alerts: codex_status::CodexAlerts,
 
     model_events_handle: ModelHandle<ModelEventDispatcher>,
 
@@ -4633,6 +4634,7 @@ impl TerminalView {
             active_session,
             pty_spawn_failed: false,
             codex_failed_block: None,
+            codex_alerts: Default::default(),
             model_events_handle,
             is_todo_popup_visible: false,
             agent_todos_popup,
@@ -13458,6 +13460,7 @@ impl TerminalView {
                 }
                 self.did_notify_long_running = false;
                 self.codex_failed_block = None;
+                self.codex_alerts.reset();
 
                 // Snapshot the prompt state as of when the command began executing.
                 // Commands may themselves affect the prompt (if running `git checkout`), for
@@ -14645,15 +14648,13 @@ impl TerminalView {
                     return;
                 }
 
-                // Suppress OSC 9 notifications when a Codex listener is active.
-                // The listener's subscription handles these via CodexSessionHandler.
-                if title.is_none() {
-                    let has_codex_listener = CLIAgentSessionsModel::as_ref(ctx)
+                if matches!(title.as_deref(), None | Some("Codex"))
+                    && CLIAgentSessionsModel::as_ref(ctx)
                         .session(self.view_id)
-                        .is_some_and(|s| s.agent == CLIAgent::Codex && s.listener.is_some());
-                    if has_codex_listener {
-                        return;
-                    }
+                        .is_some_and(|s| s.agent == CLIAgent::Codex && s.listener.is_some())
+                {
+                    self.handle_codex_notification_text(body, ctx);
+                    return;
                 }
 
                 if self.is_navigated_away_from_window(ctx) {
@@ -15226,6 +15227,7 @@ impl TerminalView {
             CLIAgentSessionsModelEvent::Ended {
                 terminal_view_id, ..
             } if *terminal_view_id == self.view_id => {
+                self.codex_alerts.reset();
                 let mut model = self.model.lock();
                 let active_block = model.block_list_mut().active_block_mut();
                 if FeatureFlag::TrimTrailingBlankLines.is_enabled() {
@@ -15321,30 +15323,10 @@ impl TerminalView {
         }
 
         if *agent == CLIAgent::Codex {
-            match status {
-                CLIAgentSessionStatus::Failed { .. } => {
-                    if self.codex_failed_block.is_some() {
-                        return;
-                    }
-                    let id = self.model.lock().active_block_id().clone();
-                    self.notify_codex_failure(&id, None, ctx);
-                    return;
-                }
-                CLIAgentSessionStatus::InProgress => self.codex_failed_block = None,
-                CLIAgentSessionStatus::Cancelled => return,
-                CLIAgentSessionStatus::Success | CLIAgentSessionStatus::Blocked { .. } => {}
-            }
+            self.handle_codex_alert(status, ctx);
+            return;
         }
-        let notification_settings = SessionSettings::as_ref(ctx).notifications.value().clone();
-        let should_notify_focused_codex_completion = matches!(*agent, CLIAgent::Codex)
-            && matches!(status, CLIAgentSessionStatus::Success)
-            && notification_settings.is_focused_codex_task_completed_enabled;
-
-        // Desktop notifications — normally only when navigated away and not
-        // in-progress. Codex can opt into a completion notification even while
-        // Warp is focused, because long-running Codex tasks often finish after
-        // the user has mentally switched context without changing windows.
-        if (!should_notify_focused_codex_completion && !self.is_navigated_away_from_window(ctx))
+        if !self.is_navigated_away_from_window(ctx)
             || matches!(status, CLIAgentSessionStatus::InProgress)
         {
             return;
@@ -15375,7 +15357,6 @@ impl TerminalView {
             title,
             description,
             Some(NotificationAgentVariant::CLIAgent((*agent).into())),
-            should_notify_focused_codex_completion,
             ctx,
         );
     }
@@ -17796,7 +17777,6 @@ impl TerminalView {
             block_summary.title,
             block_summary.description,
             Some(NotificationAgentVariant::Oz),
-            false,
             ctx,
         );
     }
@@ -17809,7 +17789,6 @@ impl TerminalView {
         title: String,
         description: String,
         agent_variant: Option<NotificationAgentVariant>,
-        force_agent_task_completed_notification: bool,
         ctx: &mut ViewContext<Self>,
     ) {
         let notification_settings = SessionSettings::as_ref(ctx).notifications.value().clone();
@@ -17830,9 +17809,7 @@ impl TerminalView {
             NotificationsMode::Enabled => {
                 let success = matches!(trigger, NotificationsTrigger::AgentTaskCompleted(true));
                 if success {
-                    if !force_agent_task_completed_notification
-                        && !notification_settings.is_agent_task_completed_enabled
-                    {
+                    if !notification_settings.is_agent_task_completed_enabled {
                         return;
                     }
                 } else if !notification_settings.is_needs_attention_enabled {

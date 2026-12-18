@@ -5457,7 +5457,7 @@ impl SettingsWidget for DesktopNotificationsWidget {
                     session_settings
                         .notifications
                         .is_focused_codex_task_completed_enabled,
-                    "Notify when Codex finishes or fails while Warp is focused",
+                    "Notify when Codex finishes or fails in another pane while Warp is focused",
                     FeaturesPageAction::ToggleFocusedCodexTaskCompletedNotifications,
                     view.button_mouse_states
                         .focused_codex_task_completed_notifications_checkbox

@@ -1,12 +1,18 @@
+use std::collections::HashMap;
 use std::path::Path;
+use std::time::Duration;
 
-use futures::FutureExt;
+use futures::StreamExt;
+use futures::future::{Either, select};
+use futures_timer::Delay;
 use notify_rust::{Hint, Notification};
 use winit::event_loop::EventLoopProxy;
+use zbus::zvariant::Value;
 
 use crate::WindowId;
 use crate::notification::{NotificationResponse, NotificationSendError, UserNotification};
 use crate::windowing::winit::app::CustomEvent;
+use crate::windowing::winit::linux::is_gnome_session;
 use crate::windowing::winit::notifications::NotificationInfo;
 
 fn build_notification(content: &UserNotification) -> Notification {
@@ -30,6 +36,89 @@ fn build_notification(content: &UserNotification) -> Notification {
     notification
 }
 
+const GNOME_TIMEOUT: Duration = Duration::from_secs(4);
+
+// GNOME ignores expire_timeout and can keep the first banner up indefinitely while idle.
+// Its notification proxy only accepts CloseNotification from the original D-Bus connection.
+async fn show_gnome(notification: &Notification) -> zbus::Result<bool> {
+    const SERVICE: &str = "org.freedesktop.Notifications";
+    let connection = zbus::Connection::session().await?;
+    let proxy = zbus::Proxy::new(
+        &connection,
+        SERVICE,
+        "/org/freedesktop/Notifications",
+        SERVICE,
+    )
+    .await?;
+    let mut signals = proxy.receive_all_signals().await?;
+    let hints: HashMap<&str, Value<'_>> = notification.hints.iter().map(Into::into).collect();
+    let id: u32 = proxy
+        .call(
+            "Notify",
+            &(
+                &notification.appname,
+                0u32,
+                &notification.icon,
+                &notification.summary,
+                &notification.body,
+                &notification.actions,
+                hints,
+                GNOME_TIMEOUT.as_millis() as i32,
+            ),
+        )
+        .await?;
+    let action = async {
+        while let Some(message) = signals.next().await {
+            match message.header().member().map(|name| name.as_str()) {
+                Some("ActionInvoked") => {
+                    if let Ok((target, action)) = message.body().deserialize::<(u32, String)>()
+                        && target == id
+                        && action == "default"
+                    {
+                        return true;
+                    }
+                }
+                Some("NotificationClosed") => {
+                    if let Ok((target, _)) = message.body().deserialize::<(u32, u32)>()
+                        && target == id
+                    {
+                        return false;
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
+    };
+    match select(Box::pin(action), Delay::new(GNOME_TIMEOUT)).await {
+        Either::Left((clicked, _)) => Ok(clicked),
+        Either::Right(_) => {
+            if let Err(error) = proxy.call::<_, _, ()>("CloseNotification", &(id,)).await {
+                log::debug!("Could not withdraw notification {id}: {error}");
+            }
+            Ok(false)
+        }
+    }
+}
+
+async fn show(notification: &Notification) -> Result<bool, String> {
+    if is_gnome_session() {
+        return show_gnome(notification)
+            .await
+            .map_err(|error| error.to_string());
+    }
+    let handle = notification
+        .show_async()
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(blocking::unblock(move || {
+        let mut clicked = false;
+        handle.wait_for_action(|action| clicked = action == "default");
+        clicked
+    })
+    .await)
+}
+
 pub(super) async fn send_notification(
     notification_info: NotificationInfo,
     window_id: WindowId,
@@ -43,57 +132,25 @@ pub(super) async fn send_notification(
     let notification = build_notification(&notification_content);
     let sent_date = crate::time::get_current_time().naive_utc();
     let notification_data = notification_content.data().map(str::to_owned);
-    let action_proxy = proxy.clone();
-
-    notification
-        .show_async()
-        .then(|handle| async move {
-            match handle {
-                Ok(handle) => {
-                    // Waiting for an action blocks until the notification is clicked or closed,
-                    // so use the blocking threadpool rather than the shared background executor.
-                    blocking::unblock(move || {
-                        // Keeping the handle alive is required for the notification and its
-                        // actions to remain available on some desktop environments.
-                        handle.wait_for_action(|action| {
-                            if action == "default" {
-                                let response = NotificationResponse::new(
-                                    sent_date,
-                                    notification_data,
-                                );
-                                if let Err(error) = action_proxy.send_event(
-                                    CustomEvent::NotificationClicked {
-                                        window_id,
-                                        response,
-                                    },
-                                ) {
-                                    log::warn!(
-                                        "Unable to handle notification click after event loop closed: {error:?}"
-                                    );
-                                }
-                            } else {
-                                log::info!("Notification closed via {action:?}");
-                            }
-                        })
-                    })
-                    .await;
-                }
-                Err(err) => {
-                    // Always consider the error to be a `NotificationSendError::Other`.
-                    // Dbus does not report if a notification couldn't be shown because
-                    // the application didn't have permissions, so we can never return a
-                    // `NotificationSendError::PermissionDenied` error.
-                    let error = NotificationSendError::Other {
-                        error_message: err.to_string(),
-                    };
-
-                    let _ = proxy.send_event(CustomEvent::UpdateUIApp(Box::new(|ctx| {
-                        on_error(error, ctx);
-                    })));
-                }
+    match show(&notification).await {
+        Ok(true) => {
+            let response = NotificationResponse::new(sent_date, notification_data);
+            if let Err(error) = proxy.send_event(CustomEvent::NotificationClicked {
+                window_id,
+                response,
+            }) {
+                log::warn!(
+                    "Unable to handle notification click after event loop closed: {error:?}"
+                );
             }
-        })
-        .await
+        }
+        Ok(false) => {}
+        Err(error_message) => {
+            let _ = proxy.send_event(CustomEvent::UpdateUIApp(Box::new(move |ctx| {
+                on_error(NotificationSendError::Other { error_message }, ctx);
+            })));
+        }
+    }
 }
 
 #[cfg(test)]

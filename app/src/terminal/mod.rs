@@ -18,6 +18,8 @@ mod alias;
 pub(crate) mod alt_screen;
 pub mod alt_screen_reporting;
 mod audible_bell;
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+pub(crate) mod notification_sound;
 pub use audible_bell::AudibleBell;
 pub mod available_shells;
 

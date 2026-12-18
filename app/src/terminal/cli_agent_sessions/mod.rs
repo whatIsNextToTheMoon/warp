@@ -123,6 +123,45 @@ pub enum CLIAgentInputEntrypoint {
 }
 
 impl CLIAgentSessionContext {
+    pub(crate) fn codex_completion(&self, project: Option<&str>) -> (String, String) {
+        use warpui::notification::UserNotification;
+
+        fn preview(text: &str, limit: usize) -> String {
+            let mut chars = text.trim().chars();
+            let mut result: String = chars
+                .by_ref()
+                .take(limit)
+                .map(|c| if c.is_control() { ' ' } else { c })
+                .collect();
+            if chars.next().is_some() {
+                result.pop();
+                result.push('…');
+            }
+            result
+        }
+
+        let mut title = crate::i18n::ui_str("Codex task completed");
+        if let Some(name) = project
+            .or(self.project.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            title.push_str(" · ");
+            title.push_str(name);
+        }
+        let body = [
+            self.response.as_deref(),
+            self.query.as_deref(),
+            self.summary.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|s| !s.trim().is_empty())
+        .map(|s| preview(s, UserNotification::MAX_BODY_LENGTH))
+        .unwrap_or_else(|| crate::i18n::ui_str("Open the terminal to view the result."));
+        (preview(&title, UserNotification::MAX_TITLE_LENGTH), body)
+    }
+
     pub(crate) fn display_title(&self) -> Option<String> {
         self.latest_user_prompt().or_else(|| self.title_like_text())
     }
@@ -533,7 +572,10 @@ impl CLIAgentSessionsModel {
         if previous == Some(status)
             || status == CodexStatus::Clear
             || (status == CodexStatus::Idle
-                && !matches!(previous, Some(CodexStatus::Working | CodexStatus::Blocked)))
+                && !matches!(
+                    previous,
+                    Some(CodexStatus::Working | CodexStatus::Blocked | CodexStatus::Question)
+                ))
         {
             return;
         }
@@ -545,6 +587,10 @@ impl CLIAgentSessionsModel {
             },
             CodexStatus::Done => CLIAgentSessionStatus::Success,
             CodexStatus::Idle => CLIAgentSessionStatus::Cancelled,
+            CodexStatus::Question => CLIAgentSessionStatus::Blocked {
+                message: None,
+                source: BlockedSource::QuestionAsked,
+            },
             CodexStatus::Blocked => CLIAgentSessionStatus::Blocked {
                 message: None,
                 source: BlockedSource::NeedsInput,
@@ -557,9 +603,6 @@ impl CLIAgentSessionsModel {
                 (
                     CLIAgentSessionStatus::Failed { .. },
                     CLIAgentSessionStatus::Failed { .. }
-                ) | (
-                    CLIAgentSessionStatus::Blocked { .. },
-                    CLIAgentSessionStatus::Blocked { .. }
                 )
             )
         {
@@ -567,7 +610,9 @@ impl CLIAgentSessionsModel {
         }
         session.status = next.clone();
         session.clear_permission_scoped_state();
-        if status == CodexStatus::Working && !session.received_rich_notification {
+        if status == CodexStatus::Working
+            && !matches!(previous, Some(CodexStatus::Blocked | CodexStatus::Question))
+        {
             session.session_context.query = None;
             session.session_context.response = None;
         }
@@ -636,11 +681,19 @@ impl CLIAgentSessionsModel {
             if matches!(event_type, CLIAgentEventType::PromptSubmit) {
                 self.codex_status.remove(&terminal_view_id);
             }
-            if matches!((&session.status, event_type),
-                (CLIAgentSessionStatus::Failed { .. }, CLIAgentEventType::StopFailure | CLIAgentEventType::Stop) |
-                (CLIAgentSessionStatus::Success, CLIAgentEventType::Stop) if self.codex_status.contains_key(&terminal_view_id))
-            {
-                return;
+            if self.codex_status.contains_key(&terminal_view_id) {
+                match (&session.status, event_type) {
+                    (
+                        CLIAgentSessionStatus::Failed { .. },
+                        CLIAgentEventType::StopFailure | CLIAgentEventType::Stop,
+                    ) => return,
+                    (CLIAgentSessionStatus::Success, CLIAgentEventType::Stop) => {
+                        // The status may precede the plugin's response. Enrich without notifying twice.
+                        session.apply_event(event);
+                        return;
+                    }
+                    _ => {}
+                }
             }
         }
         // Interactive clients keep ignoring this event: only an unattended run has no one to

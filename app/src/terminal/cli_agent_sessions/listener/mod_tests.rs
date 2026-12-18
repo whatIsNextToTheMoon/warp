@@ -27,16 +27,24 @@ fn codex_body_becomes_query() {
 }
 
 #[test]
-fn codex_approval_text_still_becomes_stop() {
-    let event = Osc9FallbackSessionHandler::parse_osc9_text(
-        CLIAgent::Codex,
-        "Approval requested: rm -rf /tmp/foo",
-    )
-    .unwrap();
-    assert_eq!(event.event, CLIAgentEventType::Stop);
-    assert_eq!(
-        event.payload.query.as_deref(),
-        Some("Approval requested: rm -rf /tmp/foo")
+fn codex_status_requests_do_not_end_the_turn() {
+    let mut handler = Osc9FallbackSessionHandler {
+        agent: CLIAgent::Codex,
+    };
+    for body in [
+        "Question: Which environment?",
+        "Plan mode prompt: Deploy?",
+        "Approval requested: ls",
+    ] {
+        assert!(codex_request_text(body).is_some());
+        for title in [None, Some("Codex")] {
+            assert!(handler.try_parse(title, body, false).is_none());
+        }
+    }
+    assert!(
+        handler
+            .try_parse(Some("Codex"), "All done", false)
+            .is_some()
     );
 }
 
