@@ -3,6 +3,8 @@ use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
@@ -27,6 +29,11 @@ use super::{
 };
 
 struct Connection(UnixStream);
+
+struct ListUpdate {
+    started: Instant,
+    sessions: Result<Vec<Session>>,
+}
 
 impl Connection {
     fn connect() -> Result<Self> {
@@ -55,6 +62,25 @@ impl Connection {
             bail!("无法读取会话列表")
         };
         Ok(sessions)
+    }
+
+    fn list_updates() -> io::Result<Receiver<ListUpdate>> {
+        let (tx, rx) = mpsc::sync_channel(1);
+        thread::Builder::new()
+            .name("attach-list".into())
+            .spawn(move || {
+                loop {
+                    thread::sleep(Duration::from_secs(1));
+                    let update = ListUpdate {
+                        started: Instant::now(),
+                        sessions: Self::list(),
+                    };
+                    if tx.send(update).is_err() {
+                        break;
+                    }
+                }
+            })?;
+        Ok(rx)
     }
 }
 
@@ -127,15 +153,18 @@ pub(crate) fn run(list: bool, session: Option<u64>) -> Result<()> {
     let mut ui = Ui::new(sessions, Size::viewport(cols, rows)?);
     let _terminal = Terminal::enter()?;
     ui.select(session, &mut connection)?;
-    let mut last_list = Instant::now();
+    let list_updates = Connection::list_updates()?;
     let mut last_keepalive = Instant::now();
     let mut refresh = Refresh::default();
     let mut pending = None;
     let mut sync_now = true;
     while !stopped.load(Ordering::Relaxed) {
-        if !sync_now && pending.is_none() && last_list.elapsed() >= Duration::from_secs(1) {
-            ui.refresh(Connection::list()?);
-            last_list = Instant::now();
+        if !sync_now && pending.is_none() {
+            match list_updates.try_recv() {
+                Ok(update) => ui.apply_list_update(update)?,
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => bail!("无法读取会话列表"),
+            }
         }
         if ui.active.is_none() && last_keepalive.elapsed() >= Duration::from_secs(3) {
             ensure!(
@@ -252,6 +281,7 @@ enum Action {
 
 struct Ui {
     sessions: Vec<Session>,
+    last_list: Instant,
     active: Option<u64>,
     last: Option<u64>,
     query: String,
@@ -288,6 +318,7 @@ impl Ui {
     fn new(sessions: Vec<Session>, size: Size) -> Self {
         Self {
             sessions,
+            last_list: Instant::now(),
             size,
             active: None,
             last: None,
@@ -302,7 +333,16 @@ impl Ui {
         }
     }
 
+    fn apply_list_update(&mut self, update: ListUpdate) -> Result<()> {
+        // Opening the picker may have fetched a newer list while this request was in flight.
+        if update.started >= self.last_list {
+            self.refresh(update.sessions?);
+        }
+        Ok(())
+    }
+
     fn refresh(&mut self, sessions: Vec<Session>) {
+        self.last_list = Instant::now();
         self.last = self.last.filter(|id| sessions.iter().any(|s| s.id == *id));
         if sessions == self.sessions {
             return;

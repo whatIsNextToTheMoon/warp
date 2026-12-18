@@ -2,9 +2,9 @@ use std::collections::HashMap;
 use std::fs::{self, File, Permissions};
 use std::os::unix::fs::{FileTypeExt as _, PermissionsExt as _};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::Duration;
+use std::sync::{Arc, Weak};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, ensure};
 use nix::unistd::geteuid;
@@ -14,6 +14,7 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::{Semaphore, oneshot};
 use tokio::time::timeout;
+use warp_core::SessionId;
 use warp_terminal::local_tty::event_loop::ActiveTerminal as _;
 use warp_terminal::model::BlockId;
 use warp_terminal::model::ansi::CodexStatus;
@@ -23,7 +24,7 @@ use warpui::{
     WeakViewHandle,
 };
 
-use super::screen::Screen;
+use super::screen::{Screen, Snapshot};
 use super::{
     MAX_REQUEST, MAX_RESPONSE, Reply, Request, Session, Size, TIMEOUT, decode, encode, label,
     socket_path,
@@ -37,6 +38,7 @@ use crate::workspace::Workspace;
 type LocalManager = local_tty::TerminalManager<TerminalView>;
 
 const ECHO_WAIT: Duration = Duration::from_millis(16);
+const REVALIDATE_AFTER: Duration = Duration::from_millis(500);
 
 struct Listener {
     path: PathBuf,
@@ -123,6 +125,7 @@ async fn serve(
     spawner: &ModelSpawner<Server>,
 ) -> Result<()> {
     let mut screen = Screen::default();
+    let mut cached: Option<FrameReader> = None;
     loop {
         let request = timeout(TIMEOUT, read_request(&mut stream)).await??;
         let close = matches!(request, Request::Close);
@@ -130,34 +133,36 @@ async fn serve(
         if matches!(request, Request::Select(_)) {
             screen = Screen::default();
         }
-        let response = spawner
-            .spawn(move |server, ctx| {
-                ensure!(
-                    server.epoch == epoch && *AISettings::as_ref(ctx).allow_local_cli_attach,
-                    "attach disabled"
-                );
-                server.handle(client, request, ctx)
-            })
-            .await??;
+        let response = match cached.take() {
+            Some(reader) if reader.can_refresh(&request, Instant::now()) => Response::Capture {
+                reader,
+                output: None,
+            },
+            _ => {
+                spawner
+                    .spawn(move |server, ctx| {
+                        ensure!(
+                            server.epoch == epoch
+                                && *AISettings::as_ref(ctx).allow_local_cli_attach,
+                            "attach disabled"
+                        );
+                        server.handle(client, request, ctx)
+                    })
+                    .await??
+            }
+        };
         let reply = match response {
             Response::Message(message) => message,
-            Response::Capture {
-                model,
-                target,
-                size,
-                output,
-            } => {
+            Response::Capture { reader, output } => {
                 // PTY writes are queued. Give the application one frame to echo before sampling.
                 if let Some(output) = output {
                     let _ = timeout(ECHO_WAIT, output).await;
                 }
-                let snapshot = {
-                    let model = model.lock();
-                    (target.live.load(Ordering::Acquire) && model.accepts_local_input(&target))
-                        .then(|| screen.capture(&model, size))
-                };
-                match snapshot {
-                    Some(snapshot) => Reply::Frame(screen.update(snapshot)),
+                match reader.capture(&screen) {
+                    Some(snapshot) => {
+                        cached = Some(reader);
+                        Reply::Frame(screen.update(snapshot))
+                    }
                     None => {
                         spawner
                             .spawn(move |server, ctx| server.release_for(client, ctx))
@@ -178,16 +183,49 @@ async fn serve(
 enum Response {
     Message(Reply),
     Capture {
-        model: Arc<FairMutex<TerminalModel>>,
-        target: LocalInputTarget,
-        size: Size,
+        reader: FrameReader,
         output: Option<oneshot::Receiver<()>>,
     },
+}
+
+// Bound to one connection and selection. Waiting behind a GUI paint for each read-only poll
+// would also stall keyboard input on the client's synchronous request loop.
+struct FrameReader {
+    id: u64,
+    session: SessionId,
+    size: Size,
+    model: Weak<FairMutex<TerminalModel>>,
+    manager: Weak<()>,
+    target: LocalInputTarget,
+    validated: Instant,
+}
+
+impl FrameReader {
+    fn is_live(&self) -> bool {
+        self.target.live.load(Ordering::Acquire) && self.manager.upgrade().is_some()
+    }
+
+    fn can_refresh(&self, request: &Request, now: Instant) -> bool {
+        matches!(request, Request::Sync { id, size, input }
+            if *id == self.id && *size == self.size && input.is_empty())
+            && now.duration_since(self.validated) < REVALIDATE_AFTER
+            && self.is_live()
+    }
+
+    fn capture(&self, screen: &Screen) -> Option<Snapshot> {
+        let model = self.model.upgrade()?;
+        let model = model.lock();
+        (self.is_live()
+            && model.block_list().active_block().session_id() == Some(self.session)
+            && model.accepts_local_input(&self.target))
+        .then(|| screen.capture(&model, self.size))
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct Key {
     view: EntityId,
+    session: SessionId,
     block: BlockId,
     foreground: i32,
 }
@@ -228,7 +266,8 @@ impl Selection {
         let handle = self.pane.view.upgrade(ctx)?;
         let manager = self.pane.manager.upgrade(ctx)?;
         let view = handle.as_ref(ctx);
-        if view.active_session_is_local(ctx) != Some(true) {
+        let session = self.pane.key.session;
+        if view.active_block_session_id() != Some(session) || !view.session_is_local(session, ctx) {
             return None;
         }
         let model = view.model.clone();
@@ -239,13 +278,16 @@ impl Selection {
         if !Arc::ptr_eq(&manager.model(), &model) {
             return None;
         }
+        let lifetime = manager.local_attach_lifetime();
         let sent = !input.is_empty();
         let resize = self.size != Some(size);
         let mut output = None;
         if sent || resize {
             {
                 let mut model = model.lock();
-                if !model.accepts_local_input(&self.target) {
+                if model.block_list().active_block().session_id() != Some(session)
+                    || !model.accepts_local_input(&self.target)
+                {
                     return None;
                 }
                 if sent {
@@ -267,9 +309,15 @@ impl Selection {
             self.size = Some(size);
         }
         Some(Response::Capture {
-            model,
-            target: self.target.clone(),
-            size,
+            reader: FrameReader {
+                id: self.pane.info.id,
+                session,
+                size,
+                model: Arc::downgrade(&model),
+                manager: lifetime,
+                target: self.target.clone(),
+                validated: Instant::now(),
+            },
             output,
         })
     }
@@ -428,7 +476,10 @@ impl Server {
                             continue;
                         }
                         let view = handle.as_ref(ctx);
-                        if view.active_session_is_local(ctx) != Some(true) {
+                        let Some(session) = view.active_block_session_id() else {
+                            continue;
+                        };
+                        if !view.session_is_local(session, ctx) {
                             continue;
                         }
                         let (key, command) = {
@@ -437,9 +488,13 @@ impl Server {
                                 continue;
                             };
                             let block = model.block_list().active_block();
+                            if block.session_id() != Some(session) {
+                                continue;
+                            }
                             (
                                 Key {
                                     view: handle.id(),
+                                    session,
                                     block: block.id().clone(),
                                     foreground,
                                 },
@@ -503,3 +558,7 @@ fn status(id: EntityId, ctx: &AppContext) -> &'static str {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "server_tests.rs"]
+mod tests;

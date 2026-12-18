@@ -4,7 +4,9 @@ use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 
-use super::{Action, MAX_BATCH_KEYS, Refresh, Session, Size, Ui, button, fit, fit_tail};
+use super::{
+    Action, ListUpdate, MAX_BATCH_KEYS, Refresh, Session, Size, Ui, button, fit, fit_tail,
+};
 
 fn session(id: u64, title: &str) -> Session {
     Session {
@@ -80,6 +82,24 @@ fn local_attach_filter_keeps_highlight_when_other_panes_close() {
     ui.key(key(KeyCode::Down));
     ui.refresh(vec![session(15, "后台"), session(9, "前台")]);
     assert_eq!(ui.key(key(KeyCode::Enter)), Action::Select(Some(9)));
+}
+
+#[test]
+fn local_attach_old_background_list_cannot_restore_closed_panes_in_picker() {
+    let mut ui = list();
+    let old = ListUpdate {
+        started: ui.last_list - Duration::from_secs(1),
+        sessions: Ok(ui.sessions.clone()),
+    };
+    ui.refresh(vec![session(15, "后台")]);
+    ui.apply_list_update(old).unwrap();
+    assert_eq!(ui.key(key(KeyCode::Enter)), Action::Select(Some(15)));
+    ui.apply_list_update(ListUpdate {
+        started: Instant::now(),
+        sessions: Ok(vec![session(21, "新会话")]),
+    })
+    .unwrap();
+    assert_eq!(ui.key(key(KeyCode::Enter)), Action::Select(Some(21)));
 }
 
 #[test]

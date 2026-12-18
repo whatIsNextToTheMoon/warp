@@ -9,6 +9,7 @@ import select
 import shlex
 import shutil
 import signal
+import statistics
 import struct
 import subprocess
 import sys
@@ -18,6 +19,7 @@ import tty
 
 
 BURST = b"0123456789abcdef" * 2
+TYPING = b"abcdefghi"
 
 
 def fixture():
@@ -26,6 +28,7 @@ def fixture():
     os.write(1, b"\x1b[?1049h\x1b[2J")
     previous = None
     received = bytearray()
+    tick = 0
     while True:
         size = os.get_terminal_size()
         if size != previous:
@@ -36,8 +39,13 @@ def fixture():
             executable.with_suffix(".tmp").replace(executable.with_suffix(".size"))
             os.write(1, f"\x1b[H{executable.name}-{value}    ".encode())
             previous = size
-        if select.select([0], [], [], 0.1)[0]:
+        streaming = received.startswith(BURST) and len(received) < len(BURST) + len(TYPING)
+        if streaming:
+            tick += 1
+            os.write(1, f"\x1b[5;1Hstream-{tick}".encode())
+        if select.select([0], [], [], 0.02 if streaming else 0.1)[0]:
             data = os.read(0, 1024)
+            arrival = time.monotonic_ns()
             if not data:
                 return
             with executable.with_suffix(".input").open("ab") as log:
@@ -45,6 +53,10 @@ def fixture():
             received.extend(data)
             if received == BURST:
                 os.write(1, b"\x1b[3;1Hburst-received")
+            elif streaming:
+                marker = f"key-{len(received) - len(BURST)}"
+                executable.with_suffix(".arrival").write_text(str(arrival))
+                os.write(1, f"\x1b[4;1H{marker}".encode())
 
 
 def verify_local_attach(binary, environment, process, output, shell_ready, wait_for):
@@ -134,6 +146,17 @@ def verify_local_attach(binary, environment, process, output, shell_ready, wait_
         os.write(fd, BURST)
         expect(b"burst-received")
         print(f"Attach 32-key echo: {(time.monotonic() - start) * 1000:.1f} ms", flush=True)
+        delivered, echoed = [], []
+        for index, key in enumerate(TYPING, 1):
+            expect(b"stream-")
+            time.sleep(0.013 * (index % 4))
+            start = time.monotonic_ns()
+            os.write(fd, bytes([key]))
+            expect(f"key-{index}".encode())
+            echoed.append((time.monotonic_ns() - start) / 1e6)
+            delivered.append((int((output / "codex.arrival").read_text()) - start) / 1e6)
+        print(f"Attach while streaming: median delivery {statistics.median(delivered):.1f} ms, "
+              f"median echo {statistics.median(echoed):.1f} ms", flush=True)
         check_desktop_size("claude")
         tail = "x中文".encode()
         os.write(fd, tail + b"\x02ny")
@@ -141,7 +164,8 @@ def verify_local_attach(binary, environment, process, output, shell_ready, wait_
         wait_for_restoration("codex")
         wait_for(lambda: (output / "claude.input").exists() and b"y" in (output / "claude.input").read_bytes(),
                  process, "Claude input")
-        if (output / "codex.input").read_bytes() != BURST + tail or (output / "claude.input").read_bytes() != b"y":
+        if ((output / "codex.input").read_bytes() != BURST + TYPING + tail
+                or (output / "claude.input").read_bytes() != b"y"):
             raise RuntimeError("Input dropped, duplicated or sent to the wrong pane during switch")
         check_desktop_size("codex")
         os.write(fd, b"\x02d")

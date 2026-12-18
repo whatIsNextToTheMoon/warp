@@ -121,6 +121,8 @@ pub struct TerminalManager<S> {
     event_loop_handle: Option<JoinHandle<mio_channel::Receiver<Message>>>,
     pub(super) model: Arc<FairMutex<TerminalModel>>,
     pub(super) view: ViewHandle<S>,
+    #[cfg(target_os = "linux")]
+    local_attach_lifetime: std::cell::OnceCell<Arc<()>>,
 
     /// The manager is responsible for managing the lifetime
     /// of the terminal attributes poller. None if the event loop has not yet started.
@@ -553,6 +555,8 @@ impl<S> TerminalManager<S> {
             model,
             event_loop_handle: None,
             view: surface.clone(),
+            #[cfg(target_os = "linux")]
+            local_attach_lifetime: Default::default(),
             #[cfg(unix)]
             terminal_attributes_poller: None,
             pty_controller,
@@ -631,6 +635,12 @@ impl<S> TerminalManager<S> {
         self.model.clone()
     }
 
+    // The terminal model can outlive its manager and can be reused across shell replacements.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn local_attach_lifetime(&self) -> std::sync::Weak<()> {
+        Arc::downgrade(self.local_attach_lifetime.get_or_init(|| Arc::new(())))
+    }
+
     #[cfg(target_os = "linux")]
     pub(crate) fn write_local_input(
         &self,
@@ -650,6 +660,8 @@ impl<S> TerminalManager<S> {
     /// Sends a shutdown message to the PTY event loop and waits for it to
     /// process that event.
     pub(super) fn shutdown_event_loop(&mut self) {
+        #[cfg(target_os = "linux")]
+        self.local_attach_lifetime.take();
         let shutdown_res = self.event_loop_tx.send(Message::Shutdown);
         // Happens normally if the event loop has already been terminated (so the channel is now gone).
         if let Err(e) = shutdown_res {
@@ -832,6 +844,8 @@ impl<S> TerminalManager<S> {
         S: TerminalSurface,
         <S as Entity>::Event: PtyIntentEvent,
     {
+        #[cfg(target_os = "linux")]
+        self.local_attach_lifetime.take();
         let replacement_session_id = starter.session_id();
         self.pending_shell_recovery = Some(pending);
         let Some(handle) = self.event_loop_handle.take() else {
