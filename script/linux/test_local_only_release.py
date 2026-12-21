@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the production Linux binary on a disposable GitHub Actions runner."""
 
+from contextlib import suppress
 import ipaddress
 import os
 from pathlib import Path
@@ -15,11 +16,15 @@ from test_local_attach import verify_local_attach
 from test_terminal_image_isolation import verify_terminal_images
 
 
+class MonitorExited(RuntimeError):
+    pass
+
+
 def wait_for(predicate, process, description, timeout=45):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if process.poll() is not None:
-            raise RuntimeError(f"Warp exited before {description}: {process.returncode}")
+            raise MonitorExited(f"strace or Warp exited before {description}: {process.returncode}")
         result = predicate()
         if result:
             return result
@@ -48,6 +53,12 @@ def unexpected_network(trace):
         if any(not ipaddress.ip_address(address).is_loopback for address in addresses):
             violations.append(line)
     return violations
+
+
+def check_network(trace):
+    violations = unexpected_network(trace.read_text())
+    if violations:
+        raise RuntimeError("Unexpected network activity:\n" + "\n".join(violations))
 
 
 def main():
@@ -92,8 +103,21 @@ def main():
             deadline = time.monotonic() + 35
             while time.monotonic() < deadline:
                 if process.poll() is not None:
-                    raise RuntimeError(f"Warp exited during the startup observation: {process.returncode}")
+                    raise MonitorExited(f"strace or Warp exited during observation: {process.returncode}")
                 time.sleep(0.2)
+        except MonitorExited as error:
+            # An interrupted trace cannot pass the check, even if the partial trace is clean.
+            if process.returncode == 1 and re.search(
+                r"^strace: ptrace\(PTRACE_LISTEN,pid:\d+,sig:0\): Input/output error$",
+                Path(log.name).read_text(errors="replace"), re.MULTILINE,
+            ):
+                # strace may have detached without terminating its tracees.
+                with suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGTERM)
+                check_network(trace)
+                print(f"{error} (strace PTRACE_LISTEN failed)", file=sys.stderr)
+                sys.exit(os.EX_TEMPFAIL)
+            raise
         finally:
             if process.poll() is None:
                 os.killpg(process.pid, signal.SIGTERM)
@@ -102,9 +126,7 @@ def main():
                 except subprocess.TimeoutExpired:
                     os.killpg(process.pid, signal.SIGKILL)
                     process.wait()
-    violations = unexpected_network(trace.read_text())
-    if violations:
-        raise RuntimeError("Unexpected network activity:\n" + "\n".join(violations))
+    check_network(trace)
     print("PASS: production terminal executed a command; no external connections or DNS lookups observed")
 
 

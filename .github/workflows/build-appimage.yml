@@ -173,9 +173,20 @@ jobs:
         env:
           WARP_LOCAL_SMOKE_DIR: ${{ runner.temp }}/warp-local-only-smoke
           LIBGL_ALWAYS_SOFTWARE: "1"
-        run: >-
-          xvfb-run -a dbus-run-session -- /usr/bin/python3 script/linux/test_local_only_release.py
-          "${{ steps.build.outputs.executable_path }}"
+        shell: bash
+        run: |
+          smoke() {
+            WARP_LOCAL_SMOKE_DIR="$WARP_LOCAL_SMOKE_DIR/$1" \
+              xvfb-run -a dbus-run-session -- /usr/bin/python3 script/linux/test_local_only_release.py \
+              "${{ steps.build.outputs.executable_path }}"
+          }
+          smoke first || {
+            status=$?
+            # EX_TEMPFAIL is reserved for a failed strace monitor with a clean partial trace.
+            if [[ $status != 75 ]]; then exit "$status"; fi
+            echo "::warning::strace PTRACE_LISTEN failed; repeating all checks in a fresh session"
+            smoke retry
+          }
 
       - name: Upload local-only smoke diagnostics on failure
         if: failure()
