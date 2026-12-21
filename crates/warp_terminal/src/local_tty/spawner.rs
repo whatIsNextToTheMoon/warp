@@ -169,6 +169,11 @@ impl PtySpawner {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    pub fn terminal_server_pid(&self) -> Option<u32> {
+        self.server.as_ref().map(TerminalServer::pid)
+    }
+
     /// Does any work necessary to clean up state in advance of the app
     /// terminating.
     pub fn prepare_for_app_termination(&mut self) {

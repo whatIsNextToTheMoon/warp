@@ -60,6 +60,7 @@ jobs:
           or test(remove_all_rich_content)
           or test(fallback_bell_helpers_are_reaped)
           or test(desktop_notification_sound_)
+          or test(terminal_oom_)
           or test(active_block_snapshot_)
           or test(read_only_connection_pool_)
           or test(fonts::tests::)
@@ -199,7 +200,7 @@ jobs:
         run: |
           sccache --show-stats || true
 
-      - name: Check the packaged GNOME OOM policy and create stable latest asset aliases
+      - name: Reject bundled systemd overrides and create stable latest asset aliases
         shell: bash
         run: |
           cd target/release-lto/bundle/linux
@@ -209,8 +210,11 @@ jobs:
             echo "::error::Could not find versioned Arch package to alias"
             exit 1
           fi
-          dropin=usr/lib/systemd/user/app-gnome-dev.warp.WarpOss-.scope.d/50-warp-oom.conf
-          tar --zstd -xOf "$pkg" "$dropin" | diff -u <(printf '[Scope]\nOOMPolicy=continue\n') -
+          files="$(tar --zstd -tf "$pkg")"
+          if grep -E '(^|/)(usr/lib|etc)/systemd/(user|system)/.*\.d/.*\.conf$' <<< "$files"; then
+            echo "::error::The Arch package must not install systemd overrides"
+            exit 1
+          fi
           cp -f "$pkg" warp-terminal-zh-cn-oss-latest-x86_64.pkg.tar.zst
 
       - name: Compute checksums

@@ -3,6 +3,48 @@ use warpui::App;
 use super::{AudibleBellWidget, DesktopNotificationsWidget, FeaturesPageView, PageType};
 use crate::settings_view::settings_page::FilteredPageType;
 
+#[cfg(target_os = "linux")]
+#[test]
+fn terminal_oom_search_matches_only_the_system_setting() {
+    use super::{Category, TerminalOomProtectionWidget, WindowSystemWidget};
+
+    App::test((), |mut app| async move {
+        app.update(|ctx| {
+            let mut page = PageType::<FeaturesPageView>::new_categorized(
+                vec![Category::new(
+                    "System",
+                    vec![
+                        Box::new(TerminalOomProtectionWidget::default()),
+                        Box::new(WindowSystemWidget::default()),
+                    ],
+                )],
+                None,
+            );
+            let mut matches = |query| {
+                page.update_filter(query, ctx);
+                let FilteredPageType::Categorized { categories, .. } = page.get_filtered() else {
+                    panic!("expected categorized page");
+                };
+                assert_eq!(categories.len(), 1);
+                assert_eq!(categories[0].title, "System");
+                categories[0]
+                    .widgets
+                    .iter()
+                    .map(|w| w.widget_id())
+                    .collect::<Vec<_>>()
+            };
+            let oom = std::any::type_name::<TerminalOomProtectionWidget>();
+            assert_eq!(matches("终端 OOM 保护"), [oom]);
+            assert_eq!(matches("内存耗尽"), [oom]);
+            assert_eq!(matches("systemd oompolicy"), [oom]);
+            assert_eq!(
+                matches(""),
+                [oom, std::any::type_name::<WindowSystemWidget>()]
+            );
+        });
+    });
+}
+
 #[test]
 fn desktop_notification_sound_search_distinguishes_the_terminal_bell() {
     App::test((), |mut app| async move {

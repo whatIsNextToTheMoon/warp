@@ -23674,12 +23674,12 @@ impl Workspace {
 
         #[cfg(target_os = "linux")]
         {
-            let force_x11 = *crate::settings::LinuxAppConfiguration::as_ref(app)
-                .force_x11
-                .value();
-
-            if !force_x11 {
+            let linux = crate::settings::LinuxAppConfiguration::as_ref(app);
+            if !*linux.force_x11 {
                 context.set.insert(flags::ALLOW_NATIVE_WAYLAND);
+            }
+            if *linux.terminal_oom_protection {
+                context.set.insert(flags::TERMINAL_OOM_PROTECTION);
             }
         }
 

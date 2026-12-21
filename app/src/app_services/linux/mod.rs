@@ -1,3 +1,6 @@
+#[cfg(target_os = "linux")]
+pub(crate) mod terminal_oom;
+
 use std::collections::HashMap;
 #[cfg(feature = "release_bundle")]
 use std::os::unix::io::AsRawFd;

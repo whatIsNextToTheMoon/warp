@@ -52,6 +52,8 @@ use super::{
     render_beta_chip,
 };
 use crate::GlobalResourceHandles;
+#[cfg(target_os = "linux")]
+use crate::app_services::linux::terminal_oom::TerminalOomStatus;
 use crate::default_terminal::DefaultTerminal;
 use crate::editor::{
     ACCEPT_AUTOSUGGESTION_KEYBINDING_NAME, EditorView, Event as EditorEvent,
@@ -63,6 +65,8 @@ use crate::search::command_search::settings::{
     CommandSearchSettings, ShowGlobalWorkflowsInUniversalSearch,
 };
 use crate::server::telemetry::TelemetryEvent;
+#[cfg(target_os = "linux")]
+use crate::settings::TerminalOomProtection;
 use crate::settings::ai::AISettings;
 use crate::settings::native_preference::{NativePreferenceSettings, UserNativePreference};
 use crate::settings::{
@@ -753,6 +757,16 @@ pub fn init_actions_from_parent_view<T: Action + Clone>(
         }
     }
 
+    #[cfg(target_os = "linux")]
+    toggle_binding_pairs.push(ToggleSettingActionPair::new(
+        "terminal OOM protection (GNOME)",
+        builder(SettingsAction::FeaturesPageToggle(
+            FeaturesPageAction::ToggleTerminalOomProtection,
+        )),
+        context,
+        flags::TERMINAL_OOM_PROTECTION,
+    ));
+
     ToggleSettingActionPair::add_toggle_setting_action_pairs_as_bindings(toggle_binding_pairs, app);
 
     app.register_fixed_bindings([FixedBinding::empty(
@@ -857,6 +871,8 @@ pub enum FeaturesPageAction {
     ToggleShowChangelogAfterUpdate,
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     ToggleForceX11,
+    #[cfg(target_os = "linux")]
+    ToggleTerminalOomProtection,
     ToggleAutosuggestionKeybindingHint,
     ToggleShowAutosuggestionIgnoreButton,
     ToggleAtContextMenuInTerminalMode,
@@ -1368,6 +1384,11 @@ impl FeaturesPageAction {
                     value: to_string(setting),
                 }
             }
+            #[cfg(target_os = "linux")]
+            Self::ToggleTerminalOomProtection => TelemetryEvent::FeaturesPageAction {
+                action: "ToggleTerminalOomProtection".to_string(),
+                value: to_string(*LinuxAppConfiguration::as_ref(ctx).terminal_oom_protection),
+            },
             Self::ToggleAtContextMenuInTerminalMode => TelemetryEvent::FeaturesPageAction {
                 action: "ToggleAtContextMenuInTerminalMode".to_string(),
                 value: to_string(
@@ -2230,6 +2251,12 @@ impl TypedActionView for FeaturesPageView {
                 self.page.scroll_by(warpui::units::Pixels::new(40.));
                 ctx.notify();
             }
+            #[cfg(target_os = "linux")]
+            ToggleTerminalOomProtection => {
+                LinuxAppConfiguration::handle(ctx).update(ctx, |settings, ctx| {
+                    report_if_error!(settings.terminal_oom_protection.toggle_and_save_value(ctx));
+                });
+            }
             ToggleQuitOnLastWindowClosed => {
                 GeneralSettings::handle(ctx).update(ctx, |settings, ctx| {
                     report_if_error!(
@@ -2401,6 +2428,10 @@ impl FeaturesPageView {
             },
         );
         ctx.subscribe_to_model(&GeneralSettings::handle(ctx), |_, _, _, ctx| ctx.notify());
+        #[cfg(target_os = "linux")]
+        ctx.subscribe_to_model(&LinuxAppConfiguration::handle(ctx), |_, _, _, ctx| {
+            ctx.notify()
+        });
         ctx.subscribe_to_model(&KeysSettings::handle(ctx), |me, _, _, ctx| {
             me.handle_hotkey_settings_update(ctx);
         });
@@ -3161,6 +3192,9 @@ impl FeaturesPageView {
         terminal_widgets.push(Box::new(NewTabPlacementWidget::default()));
 
         let mut system_widgets: Vec<Box<dyn SettingsWidget<View = Self>>> = vec![];
+        #[cfg(target_os = "linux")]
+        system_widgets.push(Box::new(TerminalOomProtectionWidget::default()));
+
         let selection_settings = SelectionSettings::as_ref(ctx);
         if selection_settings
             .linux_selection_clipboard
@@ -7897,6 +7931,80 @@ impl SettingsWidget for GPUWidget {
             );
         }
         col.finish()
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+struct TerminalOomProtectionWidget {
+    switch_state: SwitchStateHandle,
+}
+
+#[cfg(target_os = "linux")]
+impl SettingsWidget for TerminalOomProtectionWidget {
+    type View = FeaturesPageView;
+
+    fn search_terms(&self) -> &str {
+        "linux systemd gnome terminal oompolicy out of memory protection child process \
+         终端内存耗尽保护 内存不足 子进程 分屏 终端 OOM 保护"
+    }
+
+    fn render(
+        &self,
+        view: &Self::View,
+        appearance: &Appearance,
+        app: &AppContext,
+    ) -> Box<dyn Element> {
+        let enabled = *LinuxAppConfiguration::as_ref(app).terminal_oom_protection;
+        let status = if app.has_singleton_model::<TerminalOomStatus>() {
+            *TerminalOomStatus::as_ref(app)
+        } else {
+            TerminalOomStatus::Off
+        };
+        let description = match (enabled, status) {
+            (true, TerminalOomStatus::Active) => {
+                "Active. Local shells share a temporary systemd scope. This does not limit memory \
+                 or prevent the kernel from killing Warp."
+            }
+            (true, TerminalOomStatus::Unavailable) => {
+                "Not active. Fully quit Warp and reopen it from GNOME. A systemd user session \
+                 with scope OOMPolicy support is required."
+            }
+            (false, TerminalOomStatus::Active) => {
+                "Still active for this run. Fully quit Warp and reopen it to restore the default \
+                 behavior."
+            }
+            (true, TerminalOomStatus::Off)
+            | (false, TerminalOomStatus::Off | TerminalOomStatus::Unavailable) => {
+                "Use a temporary systemd scope so one out-of-memory kill does not close other \
+                 terminals. Fully quit Warp and reopen it from GNOME to apply."
+            }
+        };
+        render_body_item::<FeaturesPageAction>(
+            crate::i18n::ui_str("Terminal OOM protection (GNOME)"),
+            None,
+            LocalOnlyIconState::for_setting(
+                TerminalOomProtection::storage_key(),
+                TerminalOomProtection::sync_to_cloud(),
+                &mut view
+                    .button_mouse_states
+                    .local_only_icon_tooltip_states
+                    .borrow_mut(),
+                app,
+            ),
+            ToggleState::Enabled,
+            appearance,
+            appearance
+                .ui_builder()
+                .switch(self.switch_state.clone())
+                .check(enabled)
+                .build()
+                .on_click(|ctx, _, _| {
+                    ctx.dispatch_typed_action(FeaturesPageAction::ToggleTerminalOomProtection);
+                })
+                .finish(),
+            Some(crate::i18n::ui_str(description)),
+        )
     }
 }
 

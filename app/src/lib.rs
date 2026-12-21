@@ -1709,6 +1709,11 @@ pub(crate) fn initialize_app(
     let user_defaults_on_startup = settings::init(startup_toml_parse_error, ctx);
     timer.mark_interval_end("READ_USER_DEFAULTS_AND_INITIALIZE_SETTINGS");
 
+    #[cfg(target_os = "linux")]
+    if let LaunchMode::App { args, .. } = launch_mode {
+        app_services::linux::terminal_oom::init(args.desktop_launch, ctx);
+    }
+
     if FeatureFlag::UIZoom.is_enabled() {
         ctx.set_zoom_factor(WindowSettings::as_ref(ctx).zoom_level.as_zoom_factor());
     }

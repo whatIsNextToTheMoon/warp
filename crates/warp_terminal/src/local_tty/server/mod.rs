@@ -215,6 +215,11 @@ impl TerminalServer {
         &self.client
     }
 
+    #[cfg(target_os = "linux")]
+    pub fn pid(&self) -> u32 {
+        self.server.id()
+    }
+
     /// Requests a bounded graceful shutdown of child shells and waits for the
     /// terminal server to exit. `Drop` remains the forceful fallback if the
     /// request/response exchange fails.

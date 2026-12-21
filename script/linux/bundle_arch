@@ -71,12 +71,6 @@ mkdir -p "$PKGDIR"
 mkdir "$PKGDIR/stage"
 OPT_DIR="/opt/warpdotdev/$PACKAGE_NAME"
 source "$WORKSPACE_ROOT_DIR/script/linux/bundle_install" "$PKGDIR/stage"
-if [[ "$ARTIFACT" == app && "$RELEASE_CHANNEL" == oss ]]; then
-  # GNOME puts the GUI and every PTY in app-gnome-<desktop ID>-<PID>.scope. A child
-  # OOM must not make systemd stop all the other terminals in that scope.
-  install -Dm644 "$WORKSPACE_ROOT_DIR/resources/linux/arch/app/50-warp-oom.conf" \
-    "$PKGDIR/stage/usr/lib/systemd/user/app-gnome-${BUNDLE_ID}-.scope.d/50-warp-oom.conf"
-fi
 tar cvf "$PKGDIR/data.tar" -C "$PKGDIR/stage" .
 
 # Move the Arch-specific package metadata into the package directory.

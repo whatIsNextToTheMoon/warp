@@ -15,5 +15,15 @@ define_settings_group!(LinuxAppConfiguration,
             toml_path: "system.force_x11",
             description: "Whether to force X11 instead of Wayland on Linux.",
         },
+        terminal_oom_protection: TerminalOomProtection {
+            type: bool,
+            default: false,
+            supported_platforms: SupportedPlatforms::LINUX,
+            sync_to_cloud: SyncToCloud::Never,
+            surface: settings::SettingSurfaces::GUI,
+            private: false,
+            toml_path: "system.terminal_oom_protection",
+            description: "Use a temporary systemd scope with OOMPolicy=continue for local terminals when launched from GNOME. Requires restarting Warp.",
+        },
     ]
 );

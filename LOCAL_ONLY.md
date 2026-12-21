@@ -17,9 +17,11 @@
 
 ## 子进程内存耗尽（Arch Linux / GNOME）
 
-从 GNOME 应用图标启动时，Warp 窗口、各分屏的 shell 及其子进程共用一个 systemd 用户 scope。Arch 包为 `app-gnome-dev.warp.WarpOss-*.scope` 设置 `OOMPolicy=continue`。内核因内存不足杀掉某个进程后，systemd 不再因此关闭整个 Warp。这个设置不限制内存、不改变内核选择哪个进程，也不保护被内核直接选中的 Warp。
+「设置 → 功能 → 系统 → 终端 OOM 保护（GNOME）」默认关闭，可搜索 `OOM` 或「内存耗尽」。开关只保存在当前用户的 Warp 本机设置（`settings.toml` 的 `[system]` 下的 `terminal_oom_protection`）。开启或关闭后，完全退出 Warp，再从 GNOME 应用图标启动。设置页会显示本次是否生效。
 
-可在 Warp 分屏中执行 `systemctl --user show 'app-gnome-dev.warp.WarpOss-*.scope' -p Id -p OOMPolicy`，确认显示 `OOMPolicy=continue`。从其他终端直接启动而继承的 scope 不受此规则影响。
+Arch 包不再安装 systemd 覆盖配置。开启时，Warp 只在确认自身位于专属 GNOME scope 后，向当前用户的 systemd 申请一个 `OOMPolicy=continue` 的临时 scope，放入本次运行的终端服务进程。通过该服务启动的本地 shell 和子进程共用此 scope；内核因内存不足杀掉其中一个进程时，systemd 不会因此终止其余进程。GUI 仍在原来的 scope 中。临时 scope 随最后一个进程退出而回收，不写入 systemd 配置文件，不需要管理员权限。
+
+可在分屏中执行 `systemctl --user show 'app-gnome-dev.warp.WarpOss-pty-*.scope' -p Id -p OOMPolicy` 核对。其他启动方式、systemd 不支持或终端服务故障后由 GUI 直接创建的 shell 不享受这项保护。此功能不限制内存，不调整 OOM 分数，也不能阻止内核直接杀掉 Warp。
 
 ## 桌面通知声音（Linux）
 
@@ -59,6 +61,6 @@ Codex 和 Claude Code 默认按事件区分铃声，无需修改配置：
 1. 原有终端 / 编辑器 / i18n 回归，加上 `local_only_` 凭据、同步、设置导航、HTTP / SSE / WebSocket 回归。
 2. 构建实际发行二进制，再由 `script/linux/test_local_only_release.py` 在临时 XDG 目录、Xvfb 和独立 D-Bus 会话下启动，验证交互 shell、跨标签页图片隔离，并用两个模拟 CLI 验证接入、切换、输入和尺寸恢复。
 3. 使用 `strace` 观察启动及后续后台任务窗口；拒绝任何外部 IP 连接或 DNS 请求，失败时保留诊断 artifact。
-4. 打包后检查 Arch 安装包内 Warp 专属的 GNOME OOM 策略，验证通过后发布。
+4. 测试 OOM 保护默认关闭、开关持久化、scope 匹配与设置搜索；打包后确认 Arch 包不含 systemd 覆盖配置再发布。
 
 该检查覆盖 Linux x86_64 的冷启动及单元测试中的旧数据路径，不代表穷尽所有用户操作，也未验证 macOS、Windows、WebAssembly 发行构建。
