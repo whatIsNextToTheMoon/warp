@@ -239,6 +239,7 @@ use crate::ai::agent::{
 #[cfg(feature = "local_fs")]
 use crate::ai::agent::{CurrentHead, DiffBase};
 use crate::ai::agent_conversations_model::{AgentConversationsModel, AgentConversationsModelEvent};
+use crate::ai::agent_management::notifications::NotificationCategory;
 use crate::ai::ambient_agents::{
     AmbientConversationStatus, conversation_output_status_from_conversation,
 };
@@ -885,6 +886,7 @@ pub struct NotificationsErrorBanner {
 pub struct BlockNotification {
     pub title: String,
     pub body: String,
+    pub(crate) cli_category: Option<NotificationCategory>,
 }
 
 /// The reason for sending/discovering the notification
@@ -1027,6 +1029,7 @@ impl NotificationsTrigger {
         BlockNotification {
             title: format!("{title_prefix}{title_suffix}"),
             body: format!("{body_prefix}{body_suffix}"),
+            cli_category: None,
         }
     }
 }
@@ -14628,6 +14631,7 @@ impl TerminalView {
                     let notification = BlockNotification {
                         title: notification_title,
                         body: body.clone(),
+                        cli_category: None,
                     };
                     ctx.emit(Event::SendNotification(notification));
                 } else {

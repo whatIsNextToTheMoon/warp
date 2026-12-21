@@ -31,7 +31,7 @@ fn build_notification(content: &UserNotification) -> Notification {
     {
         notification.hint(Hint::SoundFile(file.to_owned()));
     } else {
-        notification.sound_name("message-new-instant");
+        notification.sound_name(content.sound_name());
     }
     notification
 }

@@ -16409,8 +16409,9 @@ impl Workspace {
                     let settings = SessionSettings::as_ref(ctx);
                     let play_sound = settings.notifications.should_play_sound();
                     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-                    let play_sound =
-                        play_sound && !crate::terminal::notification_sound::play_on_gnome(ctx);
+                    let sound = settings.notification_sound(notification.cli_category);
+                    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+                    let play_sound = play_sound && !sound.play_on_gnome(ctx);
                     let content = UserNotification::new_with_sound(
                         notification.title.to_string(),
                         notification.body.to_string(),
@@ -16419,7 +16420,9 @@ impl Workspace {
                     )
                     .with_default_action_label(crate::i18n::ui_str("Open"));
                     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-                    let content = content.with_sound_file(settings.notification_sound_file.value());
+                    let content = content
+                        .with_sound_name(sound.name)
+                        .with_sound_file(sound.file);
 
                     ctx.send_desktop_notification(
                         content,

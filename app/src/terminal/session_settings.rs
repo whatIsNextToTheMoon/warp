@@ -376,7 +376,27 @@ define_settings_group!(SessionSettings, settings: [
         surface: settings::SettingSurfaces::GUI,
         private: false,
         toml_path: "notifications.sound_file",
-        description: "Absolute path to a sound file. Leave empty to use the desktop theme.",
+        description: "Sound file for normal notifications and CLI task completion (absolute path or empty for the desktop theme).",
+    }
+    notification_error_sound_file: NotificationErrorSoundFile {
+        type: String,
+        default: String::new(),
+        supported_platforms: SupportedPlatforms::LINUX,
+        sync_to_cloud: SyncToCloud::Never,
+        surface: settings::SettingSurfaces::GUI,
+        private: false,
+        toml_path: "notifications.error_sound_file",
+        description: "Sound file for CLI errors and unexpected exits (absolute path or empty for the desktop theme).",
+    }
+    notification_question_sound_file: NotificationQuestionSoundFile {
+        type: String,
+        default: String::new(),
+        supported_platforms: SupportedPlatforms::LINUX,
+        sync_to_cloud: SyncToCloud::Never,
+        surface: settings::SettingSurfaces::GUI,
+        private: false,
+        toml_path: "notifications.question_sound_file",
+        description: "Sound file for CLI questions and approval requests (absolute path or empty for the desktop theme).",
     }
     // This is a legacy setting that we no longer allow users to toggle after
     // context chips were introduced. We keep it only to respect users who

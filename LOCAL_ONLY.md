@@ -23,7 +23,15 @@
 
 GNOME 的系统横幅约 4 秒后由 Warp 撤回，同时从 GNOME 通知中心移除。可在 Warp 的通知列表里查看尚未被后续任务替换的提醒。声音由 Warp 独立播放，锁屏或有其他横幅时也能响。关闭系统事件声音、开启勿扰或关闭 Warp 的系统横幅或声音权限时不响。需要 gsettings 和 canberra-gtk-play、paplay、pw-play 中的一个。其他桌面环境继续由系统通知服务播放声音。
 
-默认使用系统主题的 `message-new-instant`。要更换音效，可在 `~/.config/warp-oss/settings.toml` 的 `[notifications]` 段中设置 `sound_file = "/usr/share/sounds/freedesktop/stereo/complete.oga"`。使用本地文件的绝对路径，留空或文件不存在时使用系统主题。
+Codex 和 Claude Code 默认按事件区分铃声，无需修改配置：
+
+| 事件 | 主题音效 | `[notifications]` 配置项 |
+| --- | --- | --- |
+| 正常完成、普通终端通知 | `message-new-instant` | `sound_file` |
+| 任务报错、进程异常退出 | `dialog-error` | `error_sound_file` |
+| 提问、审批、等待输入 | `bell` | `question_sound_file` |
+
+如需自定义，在 `~/.config/warp-oss/settings.toml` 的 `[notifications]` 段填写音频文件的绝对路径，例如 `question_sound_file = "/usr/share/sounds/freedesktop/stereo/complete.oga"`。各项独立生效，未设置、留空或文件不存在时回退到该类事件的主题音效。
 
 ## 手机通过 SSH 接入（Linux）
 

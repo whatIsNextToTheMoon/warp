@@ -17,6 +17,7 @@ pub struct UserNotification {
     default_action_label: Option<String>,
     // Whether to play sound with the notification.
     play_sound: bool,
+    sound_name: &'static str,
     sound_file: Option<String>,
 }
 
@@ -28,6 +29,7 @@ impl UserNotification {
     /// which is dependent on the string itself (e.g. 'W' is much wider than ' ').
     pub const MAX_TITLE_LENGTH: usize = 40;
     pub const MAX_BODY_LENGTH: usize = 120;
+    pub const DEFAULT_SOUND_NAME: &'static str = "message-new-instant";
 
     pub fn new(title: String, body: String, data: Option<String>) -> Self {
         Self::new_with_sound(title, body, data, true)
@@ -45,8 +47,15 @@ impl UserNotification {
             data,
             default_action_label: None,
             play_sound,
+            sound_name: Self::DEFAULT_SOUND_NAME,
             sound_file: None,
         }
+    }
+
+    /// Desktop theme event to use when no custom sound file is available.
+    pub fn with_sound_name(mut self, name: &'static str) -> Self {
+        self.sound_name = name;
+        self
     }
 
     /// Override the desktop theme sound on platforms that support sound files.
@@ -83,6 +92,10 @@ impl UserNotification {
 
     pub fn play_sound(&self) -> bool {
         self.play_sound
+    }
+
+    pub fn sound_name(&self) -> &'static str {
+        self.sound_name
     }
 
     pub fn sound_file(&self) -> Option<&str> {

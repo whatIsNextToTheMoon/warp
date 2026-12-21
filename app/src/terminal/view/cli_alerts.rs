@@ -3,7 +3,6 @@ use warpui::notification::UserNotification;
 
 use super::*;
 use crate::ai::agent_management::AgentNotificationsModel;
-use crate::ai::agent_management::notifications::NotificationCategory;
 use crate::i18n::ui_str;
 use crate::terminal::cli_agent_sessions::{
     BlockedSource, listener::codex_request_text, notification_preview, notification_title,
@@ -186,7 +185,8 @@ impl TerminalView {
         body: String,
         ctx: &mut ViewContext<Self>,
     ) {
-        let settings = &SessionSettings::as_ref(ctx).notifications;
+        let session_settings = SessionSettings::as_ref(ctx);
+        let settings = &session_settings.notifications;
         let foreground = ctx.windows().active_window().is_some();
         let enabled = match category {
             NotificationCategory::Complete => settings.is_agent_task_completed_enabled,
@@ -209,12 +209,15 @@ impl TerminalView {
             }
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             if settings.should_play_sound() {
-                crate::terminal::notification_sound::play_on_gnome(ctx);
+                session_settings
+                    .notification_sound(Some(category))
+                    .play_on_gnome(ctx);
             }
         } else if settings.mode == NotificationsMode::Enabled && enabled {
             ctx.emit(Event::SendNotification(BlockNotification {
                 title: title.clone(),
                 body: body.clone(),
+                cli_category: Some(category),
             }));
         }
         if FeatureFlag::HOANotifications.is_enabled() {
