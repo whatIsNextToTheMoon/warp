@@ -15,6 +15,12 @@
 
 为兼容上游现有模拟云测试，`warp_features/test-util` 允许测试使用云逻辑；本地模式回归测试用线程局部门禁关闭云功能。发行构建不启用此测试 feature。HTTP / WebSocket 测试始终禁止访问真实 Warp 服务。
 
+## 子进程内存耗尽（Arch Linux / GNOME）
+
+从 GNOME 应用图标启动时，Warp 窗口、各分屏的 shell 及其子进程共用一个 systemd 用户 scope。Arch 包为 `app-gnome-dev.warp.WarpOss-*.scope` 设置 `OOMPolicy=continue`。内核因内存不足杀掉某个进程后，systemd 不再因此关闭整个 Warp。这个设置不限制内存、不改变内核选择哪个进程，也不保护被内核直接选中的 Warp。
+
+可在 Warp 分屏中执行 `systemctl --user show 'app-gnome-dev.warp.WarpOss-*.scope' -p Id -p OOMPolicy`，确认显示 `OOMPolicy=continue`。从其他终端直接启动而继承的 scope 不受此规则影响。
+
 ## 桌面通知声音（Linux）
 
 在设置中开启「接收来自 Warp 的桌面通知」和「播放通知声音」。Codex 和 Claude Code 共用通知设置，当前正在看的分屏保持安静。开启前台提醒后，其他分屏和标签页完成、报错或异常退出时用 Warp 内置提示。提问、审批和报错受「需要处理」开关控制。离开 Warp 后才发桌面通知。「使用可听铃声」单独控制终端 BEL。
@@ -53,6 +59,6 @@ Codex 和 Claude Code 默认按事件区分铃声，无需修改配置：
 1. 原有终端 / 编辑器 / i18n 回归，加上 `local_only_` 凭据、同步、设置导航、HTTP / SSE / WebSocket 回归。
 2. 构建实际发行二进制，再由 `script/linux/test_local_only_release.py` 在临时 XDG 目录、Xvfb 和独立 D-Bus 会话下启动，验证交互 shell、跨标签页图片隔离，并用两个模拟 CLI 验证接入、切换、输入和尺寸恢复。
 3. 使用 `strace` 观察启动及后续后台任务窗口；拒绝任何外部 IP 连接或 DNS 请求，失败时保留诊断 artifact。
-4. 验证通过后打包并发布 Arch 软件包。
+4. 打包后检查 Arch 安装包内 Warp 专属的 GNOME OOM 策略，验证通过后发布。
 
 该检查覆盖 Linux x86_64 的冷启动及单元测试中的旧数据路径，不代表穷尽所有用户操作，也未验证 macOS、Windows、WebAssembly 发行构建。
