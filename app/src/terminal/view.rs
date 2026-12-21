@@ -5,7 +5,7 @@ mod block_banner;
 pub mod block_onboarding;
 pub(crate) mod blocklist_filter;
 mod bookmarks;
-mod codex_status;
+mod cli_alerts;
 mod context_menu;
 pub mod init;
 pub mod inline_banner;
@@ -2964,8 +2964,8 @@ pub struct TerminalView {
     active_session: ModelHandle<ActiveSession>,
 
     pty_spawn_failed: bool,
-    codex_failed_block: Option<BlockId>,
-    codex_alerts: codex_status::CodexAlerts,
+    cli_failed_block: Option<BlockId>,
+    cli_alerts: cli_alerts::CliAlerts,
 
     model_events_handle: ModelHandle<ModelEventDispatcher>,
 
@@ -4633,8 +4633,8 @@ impl TerminalView {
             cursor_position_id: format!("terminal_view:cursor_{}", ctx.view_id()),
             active_session,
             pty_spawn_failed: false,
-            codex_failed_block: None,
-            codex_alerts: Default::default(),
+            cli_failed_block: None,
+            cli_alerts: Default::default(),
             model_events_handle,
             is_todo_popup_visible: false,
             agent_todos_popup,
@@ -13375,7 +13375,7 @@ impl TerminalView {
                 }
 
                 if let BlockType::User(block) = &block_completed_event.block_type {
-                    self.check_codex_exit(block, &block_completed_event.block_id, ctx);
+                    self.check_cli_exit(block, &block_completed_event.block_id, ctx);
                     self.on_user_block_completed(&block_completed_event.block_id, ctx);
                 }
 
@@ -13459,8 +13459,8 @@ impl TerminalView {
                     return;
                 }
                 self.did_notify_long_running = false;
-                self.codex_failed_block = None;
-                self.codex_alerts.reset();
+                self.cli_failed_block = None;
+                self.cli_alerts.reset();
 
                 // Snapshot the prompt state as of when the command began executing.
                 // Commands may themselves affect the prompt (if running `git checkout`), for
@@ -13574,44 +13574,9 @@ impl TerminalView {
                                         let model = me.model.lock();
                                         me.detect_cli_agent_from_model(&model, ctx)
                                     };
-                                    let view_id = me.view_id;
-                                    CLIAgentSessionsModel::handle(ctx).update(
-                                        ctx,
-                                        |sessions_model, ctx| match detection {
-                                            Some((agent, ref custom_command_prefix))
-                                                if !sessions_model
-                                                    .session(view_id)
-                                                    .is_some_and(|s| s.agent == agent) =>
-                                            {
-                                                let remote_host =
-                                                    me.active_session_remote_host(ctx);
-                                                let should_auto_toggle_input = agent
-                                                    .supports_cli_agent_footer()
-                                                    && *AISettings::as_ref(ctx)
-                                                        .auto_open_rich_input_on_cli_agent_start;
-                                                sessions_model.set_session(
-                                                    view_id,
-                                                    CLIAgentSession {
-                                                        agent,
-                                                        status: CLIAgentSessionStatus::InProgress,
-                                                        session_context:
-                                                            CLIAgentSessionContext::default(),
-                                                        input_state: CLIAgentInputState::Closed,
-                                                        should_auto_toggle_input,
-                                                        listener: None,
-                                                        plugin_version: None,
-                                                        remote_host,
-                                                        draft_text: None,
-                                                        custom_command_prefix:
-                                                            custom_command_prefix.clone(),
-                                                        received_rich_notification: false,
-                                                    },
-                                                    ctx,
-                                                );
-                                            }
-                                            _ => {}
-                                        },
-                                    );
+                                    if let Some((agent, prefix)) = &detection {
+                                        me.ensure_detected_cli_session(*agent, prefix.clone(), ctx);
+                                    }
 
                                     // Codex and Grok use OSC 9 (and optional rich OSC 777)
                                     // without requiring a SessionStart sentinel first, so
@@ -13896,7 +13861,7 @@ impl TerminalView {
                         let model = self.model.lock();
                         compute(model.block_list())
                     });
-                    if self.codex_failed_block.as_ref() != Some(&serialized_block.id)
+                    if self.cli_failed_block.as_ref() != Some(&serialized_block.id)
                         && let Some(block_duration) = self.block_duration(serialized_block)
                     {
                         self.maybe_send_block_completed_notification(
@@ -14636,8 +14601,8 @@ impl TerminalView {
                     block_id: Some(block_id.clone()),
                 });
             }
-            ModelEvent::CodexStatus { block_id, status } => {
-                self.handle_codex_status(block_id, *status, ctx);
+            ModelEvent::ProgramStatus { block_id, status } => {
+                self.handle_program_status(block_id, status, ctx);
             }
             ModelEvent::PluggableNotification { title, body } => {
                 // Intercept structured CLI agent notifications (e.g. from Claude Code plugin).
@@ -15100,6 +15065,37 @@ impl TerminalView {
         true
     }
 
+    fn ensure_detected_cli_session(
+        &self,
+        agent: CLIAgent,
+        custom_command_prefix: Option<String>,
+        ctx: &mut ViewContext<Self>,
+    ) {
+        if CLIAgentSessionsModel::as_ref(ctx)
+            .session(self.view_id)
+            .is_some_and(|session| session.agent == agent)
+        {
+            return;
+        }
+        let session = CLIAgentSession {
+            agent,
+            status: CLIAgentSessionStatus::InProgress,
+            session_context: CLIAgentSessionContext::default(),
+            input_state: CLIAgentInputState::Closed,
+            should_auto_toggle_input: agent.supports_cli_agent_footer()
+                && *AISettings::as_ref(ctx).auto_open_rich_input_on_cli_agent_start,
+            listener: None,
+            plugin_version: None,
+            remote_host: self.active_session_remote_host(ctx),
+            draft_text: None,
+            custom_command_prefix,
+            received_rich_notification: false,
+        };
+        CLIAgentSessionsModel::handle(ctx).update(ctx, |model, ctx| {
+            model.set_session(self.view_id, session, ctx);
+        });
+    }
+
     /// Creates and registers a listener for flows without a `SessionStart` event.
     fn register_cli_agent_listener_without_session_start_event(
         &mut self,
@@ -15227,7 +15223,7 @@ impl TerminalView {
             CLIAgentSessionsModelEvent::Ended {
                 terminal_view_id, ..
             } if *terminal_view_id == self.view_id => {
-                self.codex_alerts.reset();
+                self.cli_alerts.reset();
                 let mut model = self.model.lock();
                 let active_block = model.block_list_mut().active_block_mut();
                 if FeatureFlag::TrimTrailingBlankLines.is_enabled() {
@@ -15322,8 +15318,8 @@ impl TerminalView {
             }
         }
 
-        if *agent == CLIAgent::Codex {
-            self.handle_codex_alert(status, ctx);
+        if agent.uses_pane_notifications() {
+            self.handle_cli_alert(*agent, status, ctx);
             return;
         }
         if !self.is_navigated_away_from_window(ctx)

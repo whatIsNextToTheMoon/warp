@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use input_classifier::InputType;
 use warp_core::execution_mode::{AppExecutionMode, ExecutionMode};
+use warp_terminal::model::ansi::ProgramState;
 use warpui::r#async::Timer;
 use warpui::{App, EntityId};
 
@@ -11,6 +12,7 @@ use super::event::{
 use super::{
     BlockedSource, CLIAgentInputEntrypoint, CLIAgentInputState, CLIAgentSession,
     CLIAgentSessionContext, CLIAgentSessionStatus, CLIAgentSessionsModel,
+    CLIAgentSessionsModelEvent,
 };
 use crate::ai::blocklist::InputConfig;
 use crate::terminal::CLIAgent;
@@ -21,7 +23,7 @@ fn codex_status_notification_uses_project_and_an_action_when_output_is_missing()
         response: Some("  ".into()),
         ..Default::default()
     };
-    let (title, body) = context.codex_completion(Some("example"));
+    let (title, body) = context.completion_notification(CLIAgent::Codex, Some("example"));
     assert!(title.contains("example"));
     assert!(!body.trim().is_empty());
     assert!(!body.contains("Latest output"));
@@ -34,20 +36,22 @@ fn codex_status_notification_preserves_a_real_response_and_bounds_unicode() {
         response: Some("  hello\nworld ".into()),
         ..Default::default()
     };
-    assert_eq!(context.codex_completion(None).1, "hello world");
+    assert_eq!(
+        context.completion_notification(CLIAgent::Codex, None).1,
+        "hello world"
+    );
     let long = "字".repeat(400);
     let context = CLIAgentSessionContext {
         response: Some(long.clone()),
         ..Default::default()
     };
-    let (title, body) = context.codex_completion(Some(&long));
+    let (title, body) = context.completion_notification(CLIAgent::Codex, Some(&long));
     assert!(title.chars().count() <= warpui::notification::UserNotification::MAX_TITLE_LENGTH);
     assert!(body.chars().count() <= warpui::notification::UserNotification::MAX_BODY_LENGTH);
 }
 
 #[test]
 fn codex_status_question_and_late_response_stay_in_their_turn() {
-    use warp_terminal::model::ansi::CodexStatus;
     App::test((), |mut app| async move {
         let model = app.add_singleton_model(|_| CLIAgentSessionsModel::new());
         let id = EntityId::new();
@@ -55,8 +59,8 @@ fn codex_status_question_and_late_response_stay_in_their_turn() {
             let mut session = cli_agent_session(CLIAgentSessionStatus::InProgress, false);
             session.agent = CLIAgent::Codex;
             m.set_session(id, session, ctx);
-            m.update_codex_status(id, CodexStatus::Working, ctx);
-            m.update_codex_status(id, CodexStatus::Question, ctx);
+            m.update_program_state(id, ProgramState::Working, None, ctx);
+            m.update_program_state(id, ProgramState::Question, None, ctx);
             assert!(matches!(
                 m.session(id).unwrap().status,
                 CLIAgentSessionStatus::Blocked {
@@ -64,8 +68,8 @@ fn codex_status_question_and_late_response_stay_in_their_turn() {
                     ..
                 }
             ));
-            m.update_codex_status(id, CodexStatus::Working, ctx);
-            m.update_codex_status(id, CodexStatus::Done, ctx);
+            m.update_program_state(id, ProgramState::Working, None, ctx);
+            m.update_program_state(id, ProgramState::Done, None, ctx);
             let mut stop = rich_event(CLIAgentEventType::Stop);
             stop.agent = CLIAgent::Codex;
             stop.payload.response = Some("done".into());
@@ -74,7 +78,7 @@ fn codex_status_question_and_late_response_stay_in_their_turn() {
                 m.session(id).unwrap().session_context.response.as_deref(),
                 Some("done")
             );
-            m.update_codex_status(id, CodexStatus::Working, ctx);
+            m.update_program_state(id, ProgramState::Working, None, ctx);
             assert!(m.session(id).unwrap().session_context.response.is_none());
         });
     });
@@ -82,7 +86,6 @@ fn codex_status_question_and_late_response_stay_in_their_turn() {
 
 #[test]
 fn codex_status_fallback_cannot_overwrite_failure_or_cancellation() {
-    use warp_terminal::model::ansi::CodexStatus;
     App::test((), |mut app| async move {
         let model = app.add_singleton_model(|_| CLIAgentSessionsModel::new());
         let id = EntityId::new();
@@ -96,35 +99,279 @@ fn codex_status_fallback_cannot_overwrite_failure_or_cancellation() {
             );
             fallback.agent = CLIAgent::Codex;
             for _ in 0..2 {
-                m.update_codex_status(id, CodexStatus::Working, ctx);
-                m.update_codex_status(id, CodexStatus::Blocked, ctx);
+                m.update_program_state(id, ProgramState::Working, None, ctx);
+                m.update_program_state(id, ProgramState::Blocked, None, ctx);
                 assert!(matches!(
                     m.session(id).unwrap().status,
                     CLIAgentSessionStatus::Blocked { .. }
                 ));
-                m.update_codex_status(id, CodexStatus::Working, ctx);
-                m.update_codex_status(id, CodexStatus::Error, ctx);
+                m.update_program_state(id, ProgramState::Working, None, ctx);
+                m.update_program_state(id, ProgramState::Error, None, ctx);
                 m.update_from_event(id, &fallback, ctx);
                 assert!(matches!(
                     m.session(id).unwrap().status,
                     CLIAgentSessionStatus::Failed { .. }
                 ));
-                m.update_codex_status(id, CodexStatus::Working, ctx);
-                m.update_codex_status(id, CodexStatus::Idle, ctx);
+                m.update_program_state(id, ProgramState::Working, None, ctx);
+                m.update_program_state(id, ProgramState::Idle, None, ctx);
                 m.update_from_event(id, &fallback, ctx);
                 assert_eq!(
                     m.session(id).unwrap().status,
                     CLIAgentSessionStatus::Cancelled
                 );
             }
-            m.update_codex_status(id, CodexStatus::Done, ctx);
+            m.update_program_state(id, ProgramState::Done, None, ctx);
             assert_eq!(
                 m.session(id).unwrap().status,
                 CLIAgentSessionStatus::Success
             );
-            m.update_codex_status(id, CodexStatus::Clear, ctx);
+            m.update_program_state(id, ProgramState::Clear, None, ctx);
             m.remove_session(id, ctx);
-            assert!(m.codex_status(id).is_none());
+            assert!(m.program_state(id).is_none());
+        });
+    });
+}
+
+#[test]
+fn claude_status_ask_user_question_extracts_the_question_instead_of_raw_tool_json() {
+    let body = r#"{"agent":"claude","event":"permission_request","tool_name":"AskUserQuestion","summary":"Wants to run AskUserQuestion: {...}","tool_input":{"questions":[{"question":"Which color?","options":[{"label":"Green"}]}]}}"#;
+    let event = parse_event(Some("warp://cli-agent"), body).unwrap();
+    let mut session = cli_agent_session(CLIAgentSessionStatus::InProgress, true);
+    assert_eq!(
+        session.apply_event(&event),
+        Some(CLIAgentSessionStatus::Blocked {
+            source: BlockedSource::QuestionAsked,
+            message: Some("Which color?".into()),
+        })
+    );
+}
+
+#[test]
+fn claude_status_missing_output_never_echoes_the_user_prompt() {
+    let context = CLIAgentSessionContext {
+        query: Some("Private prompt".into()),
+        ..Default::default()
+    };
+    let (title, body) = context.completion_notification(CLIAgent::Claude, None);
+    assert!(title.contains("Claude Code"));
+    assert!(!body.is_empty() && !body.contains("Private prompt"));
+}
+
+#[test]
+fn claude_status_native_and_plugin_emit_one_alert_per_dialog_or_result() {
+    App::test((), |mut app| async move {
+        let model = app.add_singleton_model(|_| CLIAgentSessionsModel::new());
+        let id = EntityId::new();
+        let (send, alerts) = std::sync::mpsc::channel();
+        app.update(|ctx| {
+            ctx.subscribe_to_model(&model, move |_, event, _| {
+                if let CLIAgentSessionsModelEvent::StatusChanged { status, .. } = event {
+                    match status {
+                        CLIAgentSessionStatus::Blocked { .. } => send.send("request").unwrap(),
+                        CLIAgentSessionStatus::Success => send.send("success").unwrap(),
+                        CLIAgentSessionStatus::Failed { .. } => send.send("failure").unwrap(),
+                        CLIAgentSessionStatus::InProgress | CLIAgentSessionStatus::Cancelled => {}
+                    }
+                }
+            });
+        });
+        for plugin_first in [false, true] {
+            model.update(&mut app, |m, ctx| {
+                m.set_session(id, cli_agent_session(CLIAgentSessionStatus::InProgress, false), ctx);
+                m.update_program_state(id, ProgramState::Working, None, ctx);
+                m.update_from_event(id, &rich_event(CLIAgentEventType::PromptSubmit), ctx);
+                for (native, plugin, text) in [
+                    (ProgramState::Question, CLIAgentEventType::QuestionAsked, "Which color?"),
+                    (ProgramState::Question, CLIAgentEventType::QuestionAsked, "Which shape?"),
+                    (ProgramState::Permission, CLIAgentEventType::PermissionRequest, "Run Bash?"),
+                ] {
+                    let mut event = rich_event(plugin);
+                    event.payload.summary = Some(text.into());
+                    let native_text = format!("Prompt: {text}");
+                    for from_plugin in [plugin_first, !plugin_first, false, true] {
+                        if from_plugin {
+                            m.update_from_event(id, &event, ctx);
+                        } else {
+                            m.update_program_state(id, native, Some(&native_text), ctx);
+                        }
+                    }
+                    assert!(matches!(&m.session(id).unwrap().status,
+                        CLIAgentSessionStatus::Blocked { message: Some(message), .. } if message == text));
+                }
+                m.update_program_state(id, ProgramState::Working, None, ctx);
+                m.update_from_event(id, &rich_event(CLIAgentEventType::ToolComplete), ctx);
+                for (native, plugin) in [(ProgramState::Done, CLIAgentEventType::Stop),
+                                         (ProgramState::Error, CLIAgentEventType::StopFailure)] {
+                    m.update_program_state(id, ProgramState::Working, None, ctx);
+                    let mut event = rich_event(plugin);
+                    event.payload.response = Some("Plugin response".into());
+                    for from_plugin in [plugin_first, !plugin_first] {
+                        if from_plugin {
+                            m.update_from_event(id, &event, ctx);
+                        } else {
+                            m.update_program_state(id, native, Some("Native message"), ctx);
+                        }
+                    }
+                    m.update_from_event(id, &rich_event(CLIAgentEventType::IdlePrompt), ctx);
+                }
+                assert!(matches!(&m.session(id).unwrap().status,
+                    CLIAgentSessionStatus::Failed { message: Some(message), .. } if message == "Native message"));
+            });
+            assert_eq!(
+                alerts.try_iter().collect::<Vec<_>>(),
+                ["request", "request", "request", "success", "failure"]
+            );
+        }
+    });
+}
+
+#[test]
+fn claude_status_plugin_submit_does_not_hide_a_native_cancel() {
+    App::test((), |mut app| async move {
+        let model = app.add_singleton_model(|_| CLIAgentSessionsModel::new());
+        let id = EntityId::new();
+        model.update(&mut app, |m, ctx| {
+            m.set_session(
+                id,
+                cli_agent_session(CLIAgentSessionStatus::InProgress, true),
+                ctx,
+            );
+            m.update_program_state(id, ProgramState::Working, None, ctx);
+            m.update_from_event(id, &rich_event(CLIAgentEventType::PromptSubmit), ctx);
+            m.update_program_state(id, ProgramState::Idle, None, ctx);
+            m.update_from_event(id, &rich_event(CLIAgentEventType::Stop), ctx);
+            m.update_program_state(id, ProgramState::Done, None, ctx);
+            assert_eq!(
+                m.session(id).unwrap().status,
+                CLIAgentSessionStatus::Cancelled
+            );
+            m.update_from_event(id, &rich_event(CLIAgentEventType::PromptSubmit), ctx);
+            m.update_program_state(id, ProgramState::Working, None, ctx);
+            m.update_program_state(id, ProgramState::Done, None, ctx);
+            assert_eq!(
+                m.session(id).unwrap().status,
+                CLIAgentSessionStatus::Success
+            );
+        });
+    });
+}
+
+#[test]
+fn claude_status_native_turns_work_without_claiming_a_plugin_is_installed() {
+    App::test((), |mut app| async move {
+        let model = app.add_singleton_model(|_| CLIAgentSessionsModel::new());
+        let id = EntityId::new();
+        model.update(&mut app, |m, ctx| {
+            m.set_session(
+                id,
+                cli_agent_session(CLIAgentSessionStatus::InProgress, false),
+                ctx,
+            );
+            m.update_program_state(id, ProgramState::Working, None, ctx);
+            m.update_program_state(id, ProgramState::Permission, Some("Run Bash?"), ctx);
+            let session = m.session(id).unwrap();
+            assert!(!session.supports_rich_status());
+            assert_eq!(
+                session.status,
+                CLIAgentSessionStatus::Blocked {
+                    source: BlockedSource::PermissionRequest,
+                    message: Some("Run Bash?".into()),
+                }
+            );
+            m.update_program_state(id, ProgramState::Working, None, ctx);
+            m.update_program_state(id, ProgramState::Idle, None, ctx);
+            assert_eq!(
+                m.session(id).unwrap().status,
+                CLIAgentSessionStatus::Cancelled
+            );
+            m.update_program_state(id, ProgramState::Working, None, ctx);
+            m.update_program_state(id, ProgramState::Error, Some("Rate limited"), ctx);
+            m.update_program_state(id, ProgramState::Done, None, ctx);
+            assert_eq!(
+                m.session(id).unwrap().status,
+                CLIAgentSessionStatus::Failed {
+                    error_type: None,
+                    message: Some("Rate limited".into()),
+                }
+            );
+            m.update_program_state(id, ProgramState::Working, None, ctx);
+            m.update_program_state(id, ProgramState::Done, Some("Fixed"), ctx);
+            let session = m.session(id).unwrap();
+            assert_eq!(session.status, CLIAgentSessionStatus::Success);
+            assert_eq!(session.session_context.response.as_deref(), Some("Fixed"));
+        });
+    });
+}
+
+#[test]
+fn claude_status_stop_and_done_preserve_the_reply_in_either_order() {
+    App::test((), |mut app| async move {
+        let model = app.add_singleton_model(|_| CLIAgentSessionsModel::new());
+        let id = EntityId::new();
+        model.update(&mut app, |m, ctx| {
+            m.set_session(
+                id,
+                cli_agent_session(CLIAgentSessionStatus::InProgress, true),
+                ctx,
+            );
+            let mut stop = rich_event(CLIAgentEventType::Stop);
+            stop.payload.response = Some("Fixed\nthe bug".into());
+            stop.project = Some("demo".into());
+            m.update_from_event(id, &stop, ctx);
+            m.update_program_state(id, ProgramState::Done, None, ctx);
+            m.update_from_event(id, &rich_event(CLIAgentEventType::IdlePrompt), ctx);
+            let session = m.session(id).unwrap();
+            let (title, body) = session
+                .session_context
+                .completion_notification(session.agent, None);
+            assert!(title.contains("Claude Code") && title.contains("demo"));
+            assert_eq!(body, "Fixed the bug");
+            m.update_program_state(id, ProgramState::Working, None, ctx);
+            assert!(m.session(id).unwrap().session_context.response.is_none());
+            m.update_program_state(id, ProgramState::Done, None, ctx);
+            stop.payload.response = Some("second response".into());
+            m.update_from_event(id, &stop, ctx);
+            let session = m.session(id).unwrap();
+            assert_eq!(
+                session.session_context.response.as_deref(),
+                Some("second response")
+            );
+        });
+    });
+}
+
+#[test]
+fn claude_status_native_done_cannot_finish_a_background_pause() {
+    App::test((), |mut app| async move {
+        let model = app.add_singleton_model(|_| CLIAgentSessionsModel::new());
+        let id = EntityId::new();
+        model.update(&mut app, |m, ctx| {
+            m.set_session(
+                id,
+                cli_agent_session(CLIAgentSessionStatus::InProgress, true),
+                ctx,
+            );
+            let mut stop = rich_event(CLIAgentEventType::Stop);
+            stop.payload.pending_background_work_count = Some(1);
+            m.update_from_event(id, &stop, ctx);
+            m.update_program_state(id, ProgramState::Done, None, ctx);
+            assert_eq!(
+                m.session(id).unwrap().status,
+                CLIAgentSessionStatus::InProgress
+            );
+            m.update_program_state(id, ProgramState::Working, None, ctx);
+            m.update_program_state(id, ProgramState::Done, None, ctx);
+            m.update_from_event(id, &stop, ctx);
+            assert_eq!(
+                m.session(id).unwrap().status,
+                CLIAgentSessionStatus::InProgress
+            );
+            stop.payload.pending_background_work_count = Some(0);
+            m.update_from_event(id, &stop, ctx);
+            assert_eq!(
+                m.session(id).unwrap().status,
+                CLIAgentSessionStatus::Success
+            );
         });
     });
 }
@@ -930,21 +1177,25 @@ fn idle_prompt_after_needs_input_keeps_session_blocked() {
     assert!(session.is_blocked_on_needs_input());
 }
 
-fn assert_needs_input_blocks_session_in_mode(mode: ExecutionMode, expect_blocked: bool) {
+fn assert_needs_input_blocks_session_in_mode(
+    mode: ExecutionMode,
+    agent: CLIAgent,
+    expect_blocked: bool,
+) {
     App::test((), |mut app| async move {
         app.add_singleton_model(|ctx| AppExecutionMode::new(mode, false, ctx));
         let model = app.add_singleton_model(|_| CLIAgentSessionsModel::new());
         let view_id = EntityId::new();
         model.update(&mut app, |m, ctx| {
-            m.set_session(
-                view_id,
-                cli_agent_session(CLIAgentSessionStatus::InProgress, true),
-                ctx,
-            );
+            let mut session = cli_agent_session(CLIAgentSessionStatus::InProgress, true);
+            session.agent = agent;
+            m.set_session(view_id, session, ctx);
         });
 
         model.update(&mut app, |m, ctx| {
-            m.update_from_event(view_id, &rich_event(CLIAgentEventType::NeedsInput), ctx);
+            let mut event = rich_event(CLIAgentEventType::NeedsInput);
+            event.agent = agent;
+            m.update_from_event(view_id, &event, ctx);
         });
 
         let status = model.read(&app, |m, _| m.session(view_id).map(|s| s.status.clone()));
@@ -957,12 +1208,17 @@ fn assert_needs_input_blocks_session_in_mode(mode: ExecutionMode, expect_blocked
 
 #[test]
 fn needs_input_blocks_autonomous_sessions() {
-    assert_needs_input_blocks_session_in_mode(ExecutionMode::Sdk, true);
+    assert_needs_input_blocks_session_in_mode(ExecutionMode::Sdk, CLIAgent::Claude, true);
 }
 
 #[test]
-fn needs_input_is_ignored_in_the_desktop_app() {
-    assert_needs_input_blocks_session_in_mode(ExecutionMode::App, false);
+fn claude_status_needs_input_blocks_desktop_sessions() {
+    assert_needs_input_blocks_session_in_mode(ExecutionMode::App, CLIAgent::Claude, true);
+}
+
+#[test]
+fn claude_status_other_agents_still_ignore_desktop_needs_input() {
+    assert_needs_input_blocks_session_in_mode(ExecutionMode::App, CLIAgent::Gemini, false);
 }
 
 #[test]

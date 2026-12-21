@@ -1881,10 +1881,7 @@ impl TypedActionView for FeaturesPageView {
                 let is_focused_codex_task_completed_enabled =
                     !current_settings.is_focused_codex_task_completed_enabled;
                 let mode = if is_focused_codex_task_completed_enabled {
-                    // This per-Codex switch is only useful when desktop notifications are
-                    // actually enabled. Turn the parent notification mode on as part of
-                    // enabling the focused Codex completion notification so the user
-                    // doesn't end up with a checked sub-setting that can never fire.
+                    // The focused-pane preference shares the desktop notification controls.
                     NotificationsMode::Enabled
                 } else {
                     current_settings.mode
@@ -5385,9 +5382,9 @@ impl SettingsWidget for DesktopNotificationsWidget {
             target_os = "linux",
             target_os = "freebsd"
         )) {
-            "desktop notifications play notification sounds 桌面通知 播放通知声音 消息通知响铃 提示音"
+            "desktop notifications claude code codex play notification sounds 桌面通知 播放通知声音 消息通知响铃 提示音"
         } else {
-            "desktop notifications 桌面通知"
+            "desktop notifications claude code codex 桌面通知"
         }
     }
 
@@ -5457,7 +5454,7 @@ impl SettingsWidget for DesktopNotificationsWidget {
                     session_settings
                         .notifications
                         .is_focused_codex_task_completed_enabled,
-                    "Notify when Codex finishes or fails in another pane while Warp is focused",
+                    "Notify when Codex or Claude Code finishes or fails in another pane while Warp is focused",
                     FeaturesPageAction::ToggleFocusedCodexTaskCompletedNotifications,
                     view.button_mouse_states
                         .focused_codex_task_completed_notifications_checkbox

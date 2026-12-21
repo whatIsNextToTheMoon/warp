@@ -19,6 +19,7 @@ use std::time::Duration;
 use std::{io, str};
 
 use ansi_c_decoder::*;
+use base64::Engine as _;
 use byte_unit::{Byte, Unit as ByteUnit};
 pub use control_sequence_parameters::*;
 pub use dcs_hooks::*;
@@ -42,42 +43,94 @@ use crate::model::iterm_image::parse_iterm_image_metadata;
 use crate::model::{KeyboardModes, KeyboardModesApplyBehavior};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CodexStatus {
+pub enum ProgramState {
     Idle,
     Working,
     Blocked,
+    Permission,
     Question,
     Done,
     Error,
     Clear,
 }
 
-impl CodexStatus {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusProgram {
+    Codex,
+    ClaudeCode,
+}
+
+/// A root OSC 7501 report. Only a clear may omit the program name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProgramStatus {
+    pub app: Option<StatusProgram>,
+    pub state: ProgramState,
+    pub message: Option<String>,
+}
+
+impl ProgramStatus {
     fn parse(record: &[u8]) -> Option<Self> {
+        if record.len() > 4096 - 9 {
+            return None;
+        }
         let mut app = None;
         let mut state = None;
         let mut kind = None;
+        let mut msg = None;
         for field in str::from_utf8(record).ok()?.split(':') {
             let (key, value) = field.split_once('=')?;
             match key {
-                "app" if app.is_none() => app = Some(value),
+                "app" if app.is_none() => {
+                    app = Some(match value {
+                        "codex" => StatusProgram::Codex,
+                        "claude-code" => StatusProgram::ClaudeCode,
+                        _ => return None,
+                    })
+                }
                 "state" if state.is_none() => state = Some(value),
-                "kind" => kind = Some(value),
+                "kind" if kind.is_none() => kind = Some(value),
+                "msg" if msg.is_none() => msg = Some(value),
                 // Dialog records have independent lifetimes from the root task.
-                "id" | "app" | "state" => return None,
+                "id" | "app" | "state" | "kind" | "msg" => return None,
                 _ => {}
             }
         }
-        match (app, state?) {
-            (None | Some("codex"), "clear") => Some(Self::Clear),
-            (Some("codex"), "idle") => Some(Self::Idle),
-            (Some("codex"), "working") => Some(Self::Working),
-            (Some("codex"), "blocked") if kind == Some("question") => Some(Self::Question),
-            (Some("codex"), "blocked") => Some(Self::Blocked),
-            (Some("codex"), "done") => Some(Self::Done),
-            (Some("codex"), "error") => Some(Self::Error),
-            _ => None,
+        let state = match state? {
+            "clear" => ProgramState::Clear,
+            _ if app.is_none() => return None,
+            "idle" => ProgramState::Idle,
+            "working" => ProgramState::Working,
+            "blocked" if kind == Some("question") => ProgramState::Question,
+            "blocked" if kind == Some("permission") => ProgramState::Permission,
+            "blocked" => ProgramState::Blocked,
+            "done" => ProgramState::Done,
+            "error" => ProgramState::Error,
+            _ => return None,
+        };
+        let message = match state {
+            ProgramState::Idle | ProgramState::Working | ProgramState::Clear => None,
+            _ => msg.and_then(Self::decode_message),
+        };
+        Some(Self {
+            app,
+            state,
+            message,
+        })
+    }
+
+    fn decode_message(msg: &str) -> Option<String> {
+        use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
+
+        if msg.is_empty() || msg.len() > 2732 {
+            return None;
         }
+        let bytes = STANDARD
+            .decode(msg)
+            .or_else(|_| STANDARD_NO_PAD.decode(msg))
+            .ok()?;
+        (bytes.len() <= 2048)
+            .then(|| String::from_utf8(bytes).ok())
+            .flatten()
     }
 }
 
@@ -930,10 +983,14 @@ where
             }
 
             b"7501" => {
-                if let [_, record] = params
-                    && let Some(status) = CodexStatus::parse(record)
-                {
-                    self.handler.codex_status(status);
+                if let [_, record] = params {
+                    if *record == b"?" {
+                        // Claude Code only reports status after a capability reply.
+                        let reply = "\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth";
+                        let _ = writer.write_all(format!("{reply}{terminator}").as_bytes());
+                    } else if let Some(status) = ProgramStatus::parse(record) {
+                        self.handler.program_status(status);
+                    }
                 }
             }
             // OSC 9: Desktop notification (iTerm2/xterm style)
@@ -1097,12 +1154,8 @@ where
                         })
                         .unwrap_or_default();
                     if !body.is_empty() {
-                        log::info!(
-                            "Received OSC 777 notification: title={:?}, body={}",
-                            title,
-                            body
-                        );
-                        self.handler.pluggable_notification(title, body.to_owned());
+                        log::debug!("Received OSC 777 notification ({} bytes)", body.len());
+                        self.handler.pluggable_notification(title, body);
                         return;
                     }
                 }

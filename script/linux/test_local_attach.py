@@ -26,6 +26,18 @@ def fixture():
     executable = Path(sys.argv[0])
     tty.setraw(0)
     os.write(1, b"\x1b[?1049h\x1b[2J")
+    if executable.name == "claude":
+        # Claude Code waits for the capabilities reply before emitting native turn status.
+        os.write(1, b"\x1b]7501;?\x07")
+        reply = bytearray()
+        while not reply.endswith(b"\x07"):
+            if len(reply) > 512 or not select.select([0], [], [], 8)[0]:
+                raise RuntimeError(f"Missing OSC 7501 response: {reply!r}")
+            reply.extend(os.read(0, 512))
+        if not reply.startswith(b"\x1b]7501;?:states=") or b"question" not in reply:
+            raise RuntimeError(f"Invalid OSC 7501 response: {reply!r}")
+        os.write(1, b"\x1b]7501;state=working:app=claude-code\x07"
+                    b"\x1b]7501;state=blocked:app=claude-code:kind=question:msg=V2hpY2ggY29sb3I/\x07")
     previous = None
     received = bytearray()
     tick = 0
@@ -51,6 +63,9 @@ def fixture():
             with executable.with_suffix(".input").open("ab") as log:
                 log.write(data)
             received.extend(data)
+            if executable.name == "claude" and received == b"y":
+                os.write(1, b"\x1b]7501;state=working:app=claude-code\x07"
+                            b"\x1b]7501;state=done:app=claude-code\x07")
             if received == BURST:
                 os.write(1, b"\x1b[3;1Hburst-received")
             elif streaming:
@@ -66,7 +81,7 @@ def verify_local_attach(binary, environment, process, output, shell_ready, wait_
         listing = subprocess.run([binary, "attach", "--list"], env=environment, timeout=12,
                                  check=True, text=True, capture_output=True).stdout
         (output / "attach-list.txt").write_text(listing)
-        return {agent: number for number, _, agent, *_ in
+        return {agent: (number, status) for number, _, agent, status, *_ in
                 (line.split("\t") for line in listing.splitlines() if line.count("\t") == 5)}
 
     def size_of(name):
@@ -105,11 +120,12 @@ def verify_local_attach(binary, environment, process, output, shell_ready, wait_
             stable_sizes(name)  # Let the first tab finish layout before hiding it.
 
     wait_for(lambda: sessions().keys() == {"Codex", "Claude Code"}, process, "both CLI panes")
+    wait_for(lambda: sessions()["Claude Code"][1] == "等待回答", process, "native Claude question")
     original = stable_sizes("codex", "claude")
     baseline = f"{time.monotonic():.3f} desktop sizes: {original}"
     (output / "attach-baseline.txt").write_text(baseline + "\n")
     print(baseline, flush=True)
-    number = sessions()["Codex"]
+    number = sessions()["Codex"][0]
     pid, fd = pty.fork()
     if pid == 0:
         fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 18, 42, 0, 0))
@@ -179,6 +195,8 @@ def verify_local_attach(binary, environment, process, output, shell_ready, wait_
         if pid is not None:
             os.kill(pid, signal.SIGKILL)
             os.waitpid(pid, 0)
+    wait_for(lambda: sessions()["Claude Code"][1] == "完成", process, "native Claude completion")
+    print("PASS: native Claude question and completion via OSC 7501 without a plugin")
     print("PASS: two local CLI tabs, live frames, input, switching and size restoration")
 
 

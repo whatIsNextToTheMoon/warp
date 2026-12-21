@@ -199,6 +199,10 @@ pub enum CLIAgent {
 }
 
 impl CLIAgent {
+    pub(crate) fn uses_pane_notifications(self) -> bool {
+        matches!(self, Self::Claude | Self::Codex)
+    }
+
     /// Stable analytics values, independent of display names and session-sharing serialization.
     pub fn telemetry_name(&self) -> &'static str {
         match self {

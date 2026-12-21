@@ -88,7 +88,7 @@ pub struct NotificationsSettings {
     #[schemars(description = "Whether to notify when an agent task completes.")]
     pub is_agent_task_completed_enabled: bool,
     #[schemars(
-        description = "Whether to notify when a Codex task completes even while Warp is focused."
+        description = "Whether to notify when Codex or Claude Code finishes or fails in another pane while Warp is focused."
     )]
     pub is_focused_codex_task_completed_enabled: bool,
     #[schemars(description = "Whether to notify when a session needs attention.")]

@@ -10,7 +10,7 @@ fn resolve_agent(agent: &str) -> Option<CLIAgent> {
 }
 
 pub(super) fn parse(body: &str) -> Option<CLIAgentEvent> {
-    let raw: CLIAgentNotification = serde_json::from_str(body).ok()?;
+    let mut raw: CLIAgentNotification = serde_json::from_str(body).ok()?;
 
     let event = match raw.event.as_str() {
         "session_start" | "task_started" => CLIAgentEventType::SessionStart,
@@ -18,6 +18,20 @@ pub(super) fn parse(body: &str) -> Option<CLIAgentEvent> {
         "tool_complete" => CLIAgentEventType::ToolComplete,
         "stop" | "task_complete" => CLIAgentEventType::Stop,
         "stop_failure" => CLIAgentEventType::StopFailure,
+        // The Claude plugin reports AskUserQuestion through PermissionRequest. Its generated
+        // summary contains truncated tool JSON rather than the question shown to the user.
+        "permission_request"
+            if raw.agent.as_deref() == Some("claude")
+                && raw.tool_name.as_deref() == Some("AskUserQuestion") =>
+        {
+            raw.summary = raw
+                .tool_input
+                .as_ref()
+                .and_then(|input| input.pointer("/questions/0/question"))
+                .and_then(|question| question.as_str())
+                .map(str::to_owned);
+            CLIAgentEventType::QuestionAsked
+        }
         "permission_request" => CLIAgentEventType::PermissionRequest,
         "permission_replied" => CLIAgentEventType::PermissionReplied,
         "question_asked" => CLIAgentEventType::QuestionAsked,

@@ -25,7 +25,7 @@ struct MockHandler {
     identity_reported: bool,
     d_proto_hooks: Vec<DProtoHook>,
     pluggable_notifications: Vec<(Option<String>, String)>,
-    codex_statuses: Vec<CodexStatus>,
+    program_statuses: Vec<ProgramStatus>,
     hyperlink_events: Vec<Option<Hyperlink>>,
     cwd_updates: Vec<String>,
     registered_session_ids: HashSet<SessionId>,
@@ -36,8 +36,8 @@ struct MockHandler {
 }
 
 impl Handler for MockHandler {
-    fn codex_status(&mut self, status: CodexStatus) {
-        self.codex_statuses.push(status);
+    fn program_status(&mut self, status: ProgramStatus) {
+        self.program_statuses.push(status);
     }
 
     fn is_registered_session(&self, session_id: SessionId) -> bool {
@@ -308,7 +308,7 @@ impl Default for MockHandler {
             identity_reported: false,
             d_proto_hooks: Vec::new(),
             pluggable_notifications: Vec::new(),
-            codex_statuses: Vec::new(),
+            program_statuses: Vec::new(),
             hyperlink_events: Vec::new(),
             cwd_updates: Vec::new(),
             registered_session_ids: HashSet::new(),
@@ -1267,12 +1267,72 @@ fn codex_status_only_tracks_root_records() {
         data.extend_from_slice(format!("\x1b]7501;{record}\x1b\\").as_bytes());
     }
     let (_, handler) = parse_bytes(&data);
-    use CodexStatus::*;
+    use ProgramState::*;
     assert_eq!(
-        handler.codex_statuses,
+        handler
+            .program_statuses
+            .iter()
+            .map(|s| s.state)
+            .collect::<Vec<_>>(),
         [Working, Blocked, Question, Error, Idle, Done, Clear]
     );
     assert!(handler.pluggable_notifications.is_empty());
+}
+
+#[test]
+fn claude_status_negotiates_both_terminators_without_echoing_replies() {
+    let mut parser = Processor::new();
+    let mut handler = MockHandler::default();
+    let mut reply = Vec::new();
+    parser.parse_bytes(
+        &mut handler,
+        b"\x1b]7501;?\x07\x1b]7501;?\x1b\\",
+        &mut reply,
+    );
+    let caps = "\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth";
+    assert_eq!(reply, format!("{caps}\x07{caps}\x1b\\").as_bytes());
+    let mut echo = Vec::new();
+    parser.parse_bytes(&mut handler, &reply, &mut echo);
+    assert!(echo.is_empty());
+    assert!(handler.program_statuses.is_empty());
+}
+
+#[test]
+fn claude_status_decodes_the_root_question_and_error_only() {
+    let (_, handler) = parse_bytes(concat!(
+        "\x1b]7501;state=blocked:app=claude-code:kind=question:msg=V2hpY2ggY29sb3I/\x07",
+        "\x1b]7501;state=error:app=claude-code:id=child\x07",
+        "\x1b]7501;state=done:app=codex:app=claude-code\x07",
+        "\x1b]7501;state=error:app=claude-code:msg=QVBJIEVycm9yOiA0MDAgVGVzdCBmYWlsdXJlLg==\x07",
+    ).as_bytes());
+    assert_eq!(
+        handler.program_statuses,
+        [
+            ProgramStatus {
+                app: Some(StatusProgram::ClaudeCode),
+                state: ProgramState::Question,
+                message: Some("Which color?".into())
+            },
+            ProgramStatus {
+                app: Some(StatusProgram::ClaudeCode),
+                state: ProgramState::Error,
+                message: Some("API Error: 400 Test failure.".into())
+            },
+        ]
+    );
+    assert!(handler.pluggable_notifications.is_empty());
+}
+
+#[test]
+fn claude_status_drops_malformed_and_oversized_messages() {
+    let oversized = "a".repeat(2733);
+    let input = format!(
+        "\x1b]7501;state=blocked:app=claude-code:kind=permission:msg=@@\x07\x1b]7501;state=error:app=claude-code:msg={oversized}\x07"
+    );
+    let (_, handler) = parse_bytes(input.as_bytes());
+    assert_eq!(handler.program_statuses.len(), 2);
+    assert_eq!(handler.program_statuses[0].state, ProgramState::Permission);
+    assert!(handler.program_statuses.iter().all(|s| s.message.is_none()));
 }
 
 #[test]

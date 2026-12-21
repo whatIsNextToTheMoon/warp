@@ -8,13 +8,15 @@ use std::time::Duration;
 
 use event::{CLIAgentEvent, CLIAgentEventSource, CLIAgentEventType};
 use warp_core::execution_mode::AppExecutionMode;
-use warp_terminal::model::ansi::CodexStatus;
+use warp_terminal::model::ansi::ProgramState;
 use warpui::r#async::SpawnedFutureHandle;
+use warpui::notification::UserNotification;
 use warpui::{Entity, EntityId, ModelContext, ModelHandle, SingletonEntity};
 
 use self::listener::CLIAgentSessionListener;
 use super::CLIAgent;
 use crate::ai::blocklist::InputConfig;
+use crate::i18n::ui_str;
 
 /// How long to wait, after observing a synthesized Ctrl-C write to a working
 /// CLI agent session's PTY, for further plugin activity before concluding the
@@ -122,44 +124,50 @@ pub enum CLIAgentInputEntrypoint {
     SharedSessionSync,
 }
 
+pub(crate) fn notification_preview(text: &str, limit: usize) -> String {
+    let mut chars = text.trim().chars();
+    let mut result: String = chars
+        .by_ref()
+        .take(limit)
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    if chars.next().is_some() {
+        result.pop();
+        result.push('…');
+    }
+    result
+}
+
+pub(crate) fn notification_title(label: &'static str, project: Option<&str>) -> String {
+    let mut title = ui_str(label);
+    if let Some(name) = project.map(str::trim).filter(|s| !s.is_empty()) {
+        title.push_str(" · ");
+        title.push_str(name);
+    }
+    notification_preview(&title, UserNotification::MAX_TITLE_LENGTH)
+}
+
 impl CLIAgentSessionContext {
-    pub(crate) fn codex_completion(&self, project: Option<&str>) -> (String, String) {
-        use warpui::notification::UserNotification;
-
-        fn preview(text: &str, limit: usize) -> String {
-            let mut chars = text.trim().chars();
-            let mut result: String = chars
-                .by_ref()
-                .take(limit)
-                .map(|c| if c.is_control() { ' ' } else { c })
-                .collect();
-            if chars.next().is_some() {
-                result.pop();
-                result.push('…');
-            }
-            result
-        }
-
-        let mut title = crate::i18n::ui_str("Codex task completed");
-        if let Some(name) = project
-            .or(self.project.as_deref())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            title.push_str(" · ");
-            title.push_str(name);
-        }
-        let body = [
-            self.response.as_deref(),
-            self.query.as_deref(),
-            self.summary.as_deref(),
-        ]
-        .into_iter()
-        .flatten()
-        .find(|s| !s.trim().is_empty())
-        .map(|s| preview(s, UserNotification::MAX_BODY_LENGTH))
-        .unwrap_or_else(|| crate::i18n::ui_str("Open the terminal to view the result."));
-        (preview(&title, UserNotification::MAX_TITLE_LENGTH), body)
+    pub(crate) fn completion_notification(
+        &self,
+        agent: CLIAgent,
+        project: Option<&str>,
+    ) -> (String, String) {
+        let label = if agent == CLIAgent::Claude {
+            "Claude Code task completed"
+        } else {
+            "Codex task completed"
+        };
+        let title = notification_title(label, project.or(self.project.as_deref()));
+        // Codex's OSC 9 fallback stores the output in query. A Claude query is user input.
+        let query = self.query.as_deref().filter(|_| agent == CLIAgent::Codex);
+        let body = [self.response.as_deref(), query, self.summary.as_deref()]
+            .into_iter()
+            .flatten()
+            .find(|s| !s.trim().is_empty())
+            .map(|s| notification_preview(s, UserNotification::MAX_BODY_LENGTH))
+            .unwrap_or_else(|| ui_str("Open the terminal to view the result."));
+        (title, body)
     }
 
     pub(crate) fn display_title(&self) -> Option<String> {
@@ -287,14 +295,29 @@ impl CLIAgentSession {
             }
             CLIAgentEventType::Stop => {
                 self.session_context.query = event.payload.query.clone();
-                self.session_context.response = event.payload.response.clone();
+                if self.agent != CLIAgent::Claude
+                    || self.status != CLIAgentSessionStatus::Success
+                    || event
+                        .payload
+                        .response
+                        .as_deref()
+                        .is_some_and(|s| !s.trim().is_empty())
+                {
+                    self.session_context.response = event.payload.response.clone();
+                }
                 self.clear_permission_scoped_state();
                 // The agent will wake itself again once that work finishes, so this turn
                 // boundary is a pause rather than the end of the session.
                 if event.payload.has_pending_background_work() {
-                    return None;
+                    if self.agent != CLIAgent::Claude
+                        || self.status == CLIAgentSessionStatus::InProgress
+                    {
+                        return None;
+                    }
+                    CLIAgentSessionStatus::InProgress
+                } else {
+                    CLIAgentSessionStatus::Success
                 }
-                CLIAgentSessionStatus::Success
             }
             CLIAgentEventType::StopFailure => {
                 self.session_context.query = event.payload.query.clone();
@@ -314,20 +337,21 @@ impl CLIAgentSession {
                     source: BlockedSource::PermissionRequest,
                 }
             }
-            CLIAgentEventType::QuestionAsked => CLIAgentSessionStatus::Blocked {
-                message: event
-                    .payload
-                    .summary
-                    .clone()
-                    .or_else(|| Some("Waiting for your answer".to_owned())),
-                source: BlockedSource::QuestionAsked,
-            },
+            CLIAgentEventType::QuestionAsked => {
+                self.clear_permission_scoped_state();
+                CLIAgentSessionStatus::Blocked {
+                    message: event.payload.summary.clone().or_else(|| {
+                        (self.agent != CLIAgent::Claude).then(|| ui_str("Waiting for your answer"))
+                    }),
+                    source: BlockedSource::QuestionAsked,
+                }
+            }
             CLIAgentEventType::NeedsInput => CLIAgentSessionStatus::Blocked {
                 message: event
                     .payload
                     .summary
                     .clone()
-                    .or_else(|| Some(NEEDS_INPUT_STATUS_MESSAGE.to_owned())),
+                    .or_else(|| Some(ui_str(NEEDS_INPUT_STATUS_MESSAGE))),
                 source: BlockedSource::NeedsInput,
             },
             CLIAgentEventType::PermissionReplied => {
@@ -431,10 +455,57 @@ struct CtrlCCancelState {
     armed_token: Option<u64>,
 }
 
+#[derive(Default)]
+struct ProgramActivity {
+    native: Option<ProgramState>,
+    pending_background_work: bool,
+    dialog: Option<ClaudeDialog>,
+}
+
+struct ClaudeDialog {
+    source: BlockedSource,
+    native: Option<String>,
+    plugin: Option<String>,
+}
+
+impl ProgramActivity {
+    // The two channels use different wording. A different message on the *same* channel
+    // is a new dialog, even if Claude never resumed work between two questions.
+    fn repeated_dialog(&mut self, status: &CLIAgentSessionStatus, from_plugin: bool) -> bool {
+        let CLIAgentSessionStatus::Blocked { source, message } = status else {
+            self.dialog = None;
+            return false;
+        };
+        let text = message.as_deref().unwrap_or_default();
+        if let Some(dialog) = &mut self.dialog
+            && dialog.source == *source
+        {
+            let previous = if from_plugin {
+                &mut dialog.plugin
+            } else {
+                &mut dialog.native
+            };
+            if previous.is_none() {
+                *previous = Some(text.to_owned());
+                return true;
+            }
+            if previous.as_deref() == Some(text) {
+                return true;
+            }
+        }
+        self.dialog = Some(ClaudeDialog {
+            source: *source,
+            native: (!from_plugin).then(|| text.to_owned()),
+            plugin: from_plugin.then(|| text.to_owned()),
+        });
+        false
+    }
+}
+
 /// Singleton model that tracks pane-scoped CLI agent state and plugin-enriched session context.
 pub struct CLIAgentSessionsModel {
     sessions: HashMap<EntityId, CLIAgentSession>,
-    codex_status: HashMap<EntityId, CodexStatus>,
+    activity: HashMap<EntityId, ProgramActivity>,
     /// Tracks (agent, remote_host) pairs where an auto plugin operation (install or update) has failed.
     /// Shared across all views so failure in one tab is reflected everywhere.
     plugin_auto_failures: HashSet<(CLIAgent, Option<String>)>,
@@ -455,7 +526,7 @@ impl CLIAgentSessionsModel {
     pub fn new() -> Self {
         Self {
             sessions: HashMap::new(),
-            codex_status: HashMap::new(),
+            activity: HashMap::new(),
             plugin_auto_failures: HashSet::new(),
             ctrl_c_cancel_state: HashMap::new(),
             next_ctrl_c_token: 0,
@@ -502,8 +573,10 @@ impl CLIAgentSessionsModel {
             .get_mut(&terminal_view_id)
             .filter(|s| s.agent == agent)
         {
-            // Upgrade existing session with plugin context.
-            session.status = CLIAgentSessionStatus::InProgress;
+            // OSC 7501 can arrive before the plugin. Do not discard a pending question or result.
+            if !self.activity.contains_key(&terminal_view_id) {
+                session.status = CLIAgentSessionStatus::InProgress;
+            }
             session.listener = Some(listener);
             session.plugin_version = plugin_version;
             session.remote_host = remote_host;
@@ -540,7 +613,7 @@ impl CLIAgentSessionsModel {
     }
 
     pub fn remove_session(&mut self, terminal_view_id: EntityId, ctx: &mut ModelContext<Self>) {
-        self.codex_status.remove(&terminal_view_id);
+        self.activity.remove(&terminal_view_id);
         self.abort_pending_cancel(terminal_view_id);
         self.ctrl_c_cancel_state.remove(&terminal_view_id);
         if let Some(session) = self.sessions.remove(&terminal_view_id) {
@@ -551,68 +624,109 @@ impl CLIAgentSessionsModel {
         }
     }
 
-    pub(crate) fn codex_status(&self, id: EntityId) -> Option<CodexStatus> {
-        self.codex_status.get(&id).copied()
+    pub(crate) fn program_state(&self, id: EntityId) -> Option<ProgramState> {
+        self.activity.get(&id)?.native
     }
 
-    pub(crate) fn update_codex_status(
+    pub(crate) fn update_program_state(
         &mut self,
         id: EntityId,
-        status: CodexStatus,
+        status: ProgramState,
+        message: Option<&str>,
         ctx: &mut ModelContext<Self>,
     ) {
         let Some(session) = self
             .sessions
             .get_mut(&id)
-            .filter(|s| s.agent == CLIAgent::Codex)
+            .filter(|s| s.agent.uses_pane_notifications())
         else {
             return;
         };
-        let previous = self.codex_status.insert(id, status);
-        if previous == Some(status)
-            || status == CodexStatus::Clear
-            || (status == CodexStatus::Idle
-                && !matches!(
-                    previous,
-                    Some(CodexStatus::Working | CodexStatus::Blocked | CodexStatus::Question)
-                ))
+        let agent = session.agent;
+        let activity = self.activity.entry(id).or_default();
+        if activity.pending_background_work
+            && matches!(status, ProgramState::Done | ProgramState::Idle)
         {
             return;
         }
-        let next = match status {
-            CodexStatus::Working => CLIAgentSessionStatus::InProgress,
-            CodexStatus::Error => CLIAgentSessionStatus::Failed {
-                error_type: None,
-                message: None,
-            },
-            CodexStatus::Done => CLIAgentSessionStatus::Success,
-            CodexStatus::Idle => CLIAgentSessionStatus::Cancelled,
-            CodexStatus::Question => CLIAgentSessionStatus::Blocked {
-                message: None,
-                source: BlockedSource::QuestionAsked,
-            },
-            CodexStatus::Blocked => CLIAgentSessionStatus::Blocked {
-                message: None,
-                source: BlockedSource::NeedsInput,
-            },
-            CodexStatus::Clear => return,
-        };
-        if session.status == next
-            || matches!(
-                (&session.status, &next),
-                (
-                    CLIAgentSessionStatus::Failed { .. },
-                    CLIAgentSessionStatus::Failed { .. }
-                )
+        if agent == CLIAgent::Claude
+            && status == ProgramState::Done
+            && matches!(
+                session.status,
+                CLIAgentSessionStatus::Failed { .. } | CLIAgentSessionStatus::Cancelled
             )
         {
             return;
         }
+        let previous = activity.native.replace(status);
+        let was_blocked = matches!(session.status, CLIAgentSessionStatus::Blocked { .. });
+        if status == ProgramState::Working && activity.pending_background_work {
+            activity.pending_background_work = false;
+            session.session_context.response = None;
+        }
+        if status == ProgramState::Idle
+            && !was_blocked
+            && (previous != Some(ProgramState::Working)
+                || session.status != CLIAgentSessionStatus::InProgress)
+        {
+            return;
+        }
+        let message = message.filter(|s| !s.trim().is_empty()).map(str::to_owned);
+        let next = match status {
+            ProgramState::Working => CLIAgentSessionStatus::InProgress,
+            ProgramState::Error => CLIAgentSessionStatus::Failed {
+                error_type: None,
+                message,
+            },
+            ProgramState::Done => {
+                let response = &mut session.session_context.response;
+                if response.as_deref().is_none_or(|s| s.trim().is_empty()) {
+                    *response = message;
+                }
+                CLIAgentSessionStatus::Success
+            }
+            ProgramState::Idle => CLIAgentSessionStatus::Cancelled,
+            ProgramState::Question => CLIAgentSessionStatus::Blocked {
+                message,
+                source: BlockedSource::QuestionAsked,
+            },
+            ProgramState::Permission => CLIAgentSessionStatus::Blocked {
+                message,
+                source: BlockedSource::PermissionRequest,
+            },
+            ProgramState::Blocked => CLIAgentSessionStatus::Blocked {
+                message,
+                source: BlockedSource::NeedsInput,
+            },
+            ProgramState::Clear => return,
+        };
+        if agent == CLIAgent::Claude && activity.repeated_dialog(&next, false) {
+            if let (
+                CLIAgentSessionStatus::Blocked { message: prior, .. },
+                CLIAgentSessionStatus::Blocked { message, .. },
+            ) = (&mut session.status, &next)
+                && prior.as_deref().is_none_or(|s| s.trim().is_empty())
+            {
+                prior.clone_from(message);
+            }
+            return;
+        }
+        if let (
+            CLIAgentSessionStatus::Failed { message: prior, .. },
+            CLIAgentSessionStatus::Failed { message, .. },
+        ) = (&mut session.status, &next)
+        {
+            if message.is_some() {
+                prior.clone_from(message);
+            }
+            return;
+        }
+        if session.status == next {
+            return;
+        }
         session.status = next.clone();
         session.clear_permission_scoped_state();
-        if status == CodexStatus::Working
-            && !matches!(previous, Some(CodexStatus::Blocked | CodexStatus::Question))
-        {
+        if status == ProgramState::Working && !was_blocked {
             session.session_context.query = None;
             session.session_context.response = None;
         }
@@ -620,7 +734,7 @@ impl CLIAgentSessionsModel {
         self.abort_pending_cancel(id);
         ctx.emit(CLIAgentSessionsModelEvent::StatusChanged {
             terminal_view_id: id,
-            agent: CLIAgent::Codex,
+            agent,
             status: next,
             is_prompt_submit: false,
             session_context,
@@ -636,7 +750,12 @@ impl CLIAgentSessionsModel {
         event: &CLIAgentEvent,
         ctx: &mut ModelContext<Self>,
     ) {
-        if !self.sessions.contains_key(&terminal_view_id) {
+        let Some(session) = self.session(terminal_view_id) else {
+            return;
+        };
+        if session.agent != event.agent
+            && (session.agent.uses_pane_notifications() || event.agent.uses_pane_notifications())
+        {
             return;
         }
 
@@ -671,42 +790,88 @@ impl CLIAgentSessionsModel {
         }
 
         let event_type = &event.event;
-        if session.agent == CLIAgent::Codex {
+        if session.agent.uses_pane_notifications() {
+            let activity = self.activity.entry(terminal_view_id).or_default();
             // A plain OSC 9 can also be a request for permission or an error message.
-            if event.source == CLIAgentEventSource::CodexOsc9Fallback
-                && self.codex_status.contains_key(&terminal_view_id)
-            {
+            if event.source == CLIAgentEventSource::CodexOsc9Fallback && activity.native.is_some() {
                 return;
             }
             if matches!(event_type, CLIAgentEventType::PromptSubmit) {
-                self.codex_status.remove(&terminal_view_id);
+                // Claude often writes working before its UserPromptSubmit hook fires.
+                if activity.native != Some(ProgramState::Working) {
+                    activity.native = None;
+                }
+                activity.pending_background_work = false;
             }
-            if self.codex_status.contains_key(&terminal_view_id) {
-                match (&session.status, event_type) {
-                    (
-                        CLIAgentSessionStatus::Failed { .. },
-                        CLIAgentEventType::StopFailure | CLIAgentEventType::Stop,
-                    ) => return,
-                    (CLIAgentSessionStatus::Success, CLIAgentEventType::Stop) => {
-                        // The status may precede the plugin's response. Enrich without notifying twice.
-                        session.apply_event(event);
-                        return;
+            if matches!(event_type, CLIAgentEventType::Stop) {
+                if matches!(session.status, CLIAgentSessionStatus::Failed { .. })
+                    || (activity.native == Some(ProgramState::Idle)
+                        && session.status == CLIAgentSessionStatus::Cancelled)
+                {
+                    return;
+                }
+                activity.pending_background_work = event.payload.has_pending_background_work();
+                if activity.pending_background_work {
+                    activity.native = None;
+                    activity.dialog = None;
+                } else if session.status == CLIAgentSessionStatus::Success
+                    && (activity.native.is_some() || session.agent == CLIAgent::Claude)
+                {
+                    // The status may precede the plugin's response. Enrich without notifying twice.
+                    session.apply_event(event);
+                    return;
+                }
+            }
+            if matches!(event_type, CLIAgentEventType::StopFailure) {
+                activity.pending_background_work = false;
+                if let CLIAgentSessionStatus::Failed {
+                    error_type,
+                    message,
+                } = &mut session.status
+                {
+                    if error_type.is_none() {
+                        error_type.clone_from(&event.payload.error_type);
                     }
-                    _ => {}
+                    if message.as_deref().is_none_or(|s| s.trim().is_empty()) {
+                        message.clone_from(&event.payload.response);
+                    }
+                    return;
                 }
             }
         }
-        // Interactive clients keep ignoring this event: only an unattended run has no one to
-        // answer the prompt.
-        let new_status = if matches!(event.event, CLIAgentEventType::NeedsInput)
-            && !AppExecutionMode::as_ref(ctx).is_autonomous()
-        {
-            None
-        } else {
-            session.apply_event(event)
-        };
-        if let Some(new_status) = new_status {
+        if matches!(event_type, CLIAgentEventType::NeedsInput) {
+            let mode = AppExecutionMode::as_ref(ctx);
+            if !mode.is_autonomous()
+                && (session.agent != CLIAgent::Claude
+                    || mode.is_tui()
+                    || matches!(
+                        session.status,
+                        CLIAgentSessionStatus::Blocked {
+                            source: BlockedSource::QuestionAsked | BlockedSource::PermissionRequest,
+                            ..
+                        }
+                    ))
+            {
+                return;
+            }
+        }
+        if let Some(new_status) = session.apply_event(event) {
             let agent = session.agent;
+            if agent == CLIAgent::Claude {
+                let activity = self.activity.entry(terminal_view_id).or_default();
+                if activity.repeated_dialog(&new_status, true) {
+                    if let Some(dialog) = &activity.dialog
+                        && let CLIAgentSessionStatus::Blocked { message, .. } = &mut session.status
+                        && message.as_deref().is_none_or(|s| s.trim().is_empty())
+                    {
+                        message.clone_from(&dialog.native);
+                    }
+                    return;
+                }
+                if activity.native == Some(ProgramState::Idle) {
+                    activity.native = None;
+                }
+            }
             ctx.emit(CLIAgentSessionsModelEvent::StatusChanged {
                 terminal_view_id,
                 agent,
@@ -849,6 +1014,7 @@ impl CLIAgentSessionsModel {
         }
 
         session.status = CLIAgentSessionStatus::Cancelled;
+        self.activity.remove(&terminal_view_id);
         let agent = session.agent;
         let session_context = Box::new(session.session_context.clone());
         ctx.emit(CLIAgentSessionsModelEvent::StatusChanged {
@@ -936,7 +1102,7 @@ impl CLIAgentSessionsModel {
         ctx: &mut ModelContext<Self>,
     ) {
         let agent = session.agent;
-        self.codex_status.remove(&terminal_view_id);
+        self.activity.remove(&terminal_view_id);
         // Close any open rich input before replacing, so subscribers can
         // restore input config before the session ends.
         self.close_input(terminal_view_id, false, ctx);

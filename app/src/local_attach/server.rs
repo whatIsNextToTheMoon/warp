@@ -17,7 +17,7 @@ use tokio::time::timeout;
 use warp_core::SessionId;
 use warp_terminal::local_tty::event_loop::ActiveTerminal as _;
 use warp_terminal::model::BlockId;
-use warp_terminal::model::ansi::CodexStatus;
+use warp_terminal::model::ansi::ProgramState;
 use warp_terminal::writeable_pty::LocalInputTarget;
 use warpui::{
     AppContext, Entity, EntityId, ModelContext, ModelSpawner, SingletonEntity, WeakModelHandle,
@@ -30,7 +30,9 @@ use super::{
     socket_path,
 };
 use crate::settings::AISettings;
-use crate::terminal::cli_agent_sessions::{CLIAgentSessionStatus, CLIAgentSessionsModel};
+use crate::terminal::cli_agent_sessions::{
+    BlockedSource, CLIAgentSessionStatus, CLIAgentSessionsModel,
+};
 use crate::terminal::local_tty::{self, local_agent_foreground};
 use crate::terminal::{CLIAgent, TerminalManager, TerminalModel, TerminalView};
 use crate::workspace::Workspace;
@@ -540,23 +542,18 @@ impl Server {
 
 fn status(id: EntityId, ctx: &AppContext) -> &'static str {
     let sessions = CLIAgentSessionsModel::as_ref(ctx);
-    match sessions.codex_status(id) {
-        Some(CodexStatus::Idle) => "空闲",
-        Some(CodexStatus::Working) => "执行中",
-        Some(CodexStatus::Done) => "完成",
-        Some(CodexStatus::Blocked) => "等待输入",
-        Some(CodexStatus::Question) => "等待回答",
-        Some(CodexStatus::Error) => "出错",
-        Some(CodexStatus::Clear) | None => {
-            match sessions.session(id).map(|session| &session.status) {
-                Some(CLIAgentSessionStatus::Blocked { .. }) => "等待输入",
-                Some(CLIAgentSessionStatus::Success) => "完成",
-                Some(CLIAgentSessionStatus::Failed { .. }) => "出错",
-                Some(CLIAgentSessionStatus::Cancelled) => "已取消",
-                Some(CLIAgentSessionStatus::InProgress) => "执行中",
-                None => "运行中",
-            }
-        }
+    match sessions.session(id).map(|session| &session.status) {
+        Some(CLIAgentSessionStatus::Blocked { source, .. }) => match source {
+            BlockedSource::QuestionAsked => "等待回答",
+            BlockedSource::PermissionRequest => "等待审批",
+            BlockedSource::NeedsInput => "等待输入",
+        },
+        Some(_) if sessions.program_state(id) == Some(ProgramState::Idle) => "空闲",
+        Some(CLIAgentSessionStatus::Success) => "完成",
+        Some(CLIAgentSessionStatus::Failed { .. }) => "出错",
+        Some(CLIAgentSessionStatus::Cancelled) => "已取消",
+        Some(CLIAgentSessionStatus::InProgress) => "执行中",
+        None => "运行中",
     }
 }
 

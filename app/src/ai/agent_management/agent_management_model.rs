@@ -155,8 +155,8 @@ impl AgentNotificationsModel {
                         ctx,
                     );
                 }
-                // TerminalView combines Codex status and text before posting a single alert.
-                _ if *agent == CLIAgent::Codex => {}
+                // TerminalView pairs native status with the optional plugin or OSC 9 text.
+                _ if agent.uses_pane_notifications() => {}
                 CLIAgentSessionStatus::Success => {
                     let title = session_context
                         .display_title()
@@ -471,13 +471,14 @@ impl AgentNotificationsModel {
             .unwrap_or_default()
     }
 
-    pub(crate) fn codex_is_focused(id: EntityId, ctx: &AppContext) -> bool {
+    pub(crate) fn terminal_is_focused(id: EntityId, ctx: &AppContext) -> bool {
         active_focused_terminal_id(ctx) == Some(id)
     }
 
-    pub(crate) fn add_codex_notification(
+    pub(crate) fn add_cli_notification(
         &mut self,
         terminal: &TerminalView,
+        agent: CLIAgent,
         title: String,
         body: String,
         category: NotificationCategory,
@@ -488,7 +489,7 @@ impl AgentNotificationsModel {
             body,
             category,
             NotificationSourceAgent::CLI {
-                agent: CLIAgent::Codex,
+                agent,
                 is_ambient: terminal.is_ambient_agent_session(ctx),
             },
             NotificationOrigin::CLISession(terminal.id()),
@@ -513,10 +514,9 @@ impl AgentNotificationsModel {
         ctx: &mut ModelContext<Self>,
     ) {
         let is_visible = match agent {
-            NotificationSourceAgent::CLI {
-                agent: CLIAgent::Codex,
-                ..
-            } => Self::codex_is_focused(terminal_view_id, ctx),
+            NotificationSourceAgent::CLI { agent, .. } if agent.uses_pane_notifications() => {
+                Self::terminal_is_focused(terminal_view_id, ctx)
+            }
             _ => is_terminal_view_visible(terminal_view_id, ctx),
         };
         let item = NotificationItem::new(
