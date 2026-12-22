@@ -361,7 +361,7 @@ pub enum WorkspaceAction {
         tab_index: usize,
         tab_position: RectF,
     },
-    DropTab,
+    DropTab(Vector2F),
     StartGroupDrag(TabGroupId),
     DragGroup {
         group_id: TabGroupId,
@@ -940,7 +940,7 @@ impl WorkspaceAction {
             | MoveActiveTabRight
             | MoveTabLeft(_)
             | MoveTabRight(_)
-            | DropTab
+            | DropTab(_)
             | DropGroup
             | RenameTab(_)
             | ResetTabName(_)

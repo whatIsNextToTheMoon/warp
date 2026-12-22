@@ -2398,7 +2398,9 @@ impl UiComponent for TabComponent<'_> {
                         tab_position: rect,
                     });
                 })
-                .on_drop(|ctx, _, _, _| ctx.dispatch_typed_action(WorkspaceAction::DropTab));
+                .on_drop_at(|ctx, _, cursor| {
+                    ctx.dispatch_typed_action(WorkspaceAction::DropTab(cursor));
+                });
             let draggable = if FeatureFlag::DragTabsToWindows.is_enabled() {
                 draggable
             } else {

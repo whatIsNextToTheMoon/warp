@@ -1273,6 +1273,7 @@ const CONTROL_BAR_BUTTON_RADIUS: Radius = Radius::Pixels(4.);
 const SPLIT_BUTTON_HEIGHT: f32 = SEARCH_BAR_HEIGHT;
 pub(super) const VERTICAL_TABS_ADD_TAB_POSITION_ID: &str = "vertical_tabs_add_tab_button";
 pub(super) const VERTICAL_TABS_SETTINGS_BUTTON_POSITION_ID: &str = "vertical_tabs_settings_button";
+pub(super) const VERTICAL_TABS_LIST_POSITION_ID: &str = "vertical_tabs:list";
 
 pub(super) fn vtab_action_buttons_position_id(tab_index: usize) -> String {
     format!("vtab_action_buttons_{tab_index}")
@@ -1688,6 +1689,9 @@ fn render_vertical_tabs_panel(
     )
     .with_overlayed_scrollbar()
     .finish();
+    let scrollable_groups = SavePosition::new(scrollable_groups, VERTICAL_TABS_LIST_POSITION_ID)
+        .for_single_frame()
+        .finish();
 
     let panel_content = Flex::column()
         .with_main_axis_size(MainAxisSize::Max)
@@ -2582,8 +2586,8 @@ fn render_tab_group_internal(
                     tab_position: rect,
                 });
             })
-            .on_drop(|ctx, _, _, _| {
-                ctx.dispatch_typed_action(WorkspaceAction::DropTab);
+            .on_drop_at(|ctx, _, cursor| {
+                ctx.dispatch_typed_action(WorkspaceAction::DropTab(cursor));
             });
         // Only lock the drag to the vertical axis when cross-window tab drag is
         // disabled. When it is enabled, the user needs to be able to drag
@@ -2827,9 +2831,10 @@ fn render_grouped_tabs_header(
         if let Some(editor) = rename_editor.filter(|_| is_being_renamed) {
             render_inline_tab_rename_editor(editor, appearance, ctx)
         } else {
-            let title_text = group_display_name(group);
+            let title_text = group.display_name();
             let highlight_indices = group_name_highlight_indices(&title_text, search_query);
-            Text::new_inline(title_text, font_family, 12.)
+            Text::new_untranslated(title_text, font_family, 12.)
+                .soft_wrap(false)
                 .with_clip(ClipConfig::ellipsis())
                 .with_color(main_text_color.into())
                 .with_single_highlight(
@@ -2839,9 +2844,9 @@ fn render_grouped_tabs_header(
                 .finish()
         };
     let subtitle_text = if member_count == 1 {
-        "1 tab".to_string()
+        crate::i18n::ui_str("1 tab")
     } else {
-        format!("{member_count} tabs")
+        crate::i18n::ui_str("{} tabs").replace("{}", &member_count.to_string())
     };
     let subtitle = Text::new_inline(subtitle_text, font_family, 10.)
         .with_clip(ClipConfig::ellipsis())
@@ -4090,19 +4095,6 @@ fn should_show_tab_group_header(
     has_custom_title || is_being_renamed || visible_pane_count > 1
 }
 
-/// Header text for a tab group the user has never named.
-const UNTITLED_GROUP_NAME: &str = "New Group";
-
-/// The group title as displayed in the panel header, including the fallback
-/// used for a group the user has never named. Search matches against this so a
-/// query matches what is actually on screen.
-fn group_display_name(group: &TabGroup) -> String {
-    group
-        .name
-        .clone()
-        .unwrap_or_else(|| UNTITLED_GROUP_NAME.to_string())
-}
-
 fn group_name_highlight_indices(text: &str, query: &str) -> Vec<usize> {
     if query.is_empty() {
         return Vec::new();
@@ -4138,11 +4130,7 @@ fn matched_group_ids(
 ) -> HashSet<TabGroupId> {
     tab_groups
         .iter()
-        .filter(|(_, group)| {
-            group_display_name(group)
-                .to_lowercase()
-                .contains(query_lower)
-        })
+        .filter(|(_, group)| group.display_name().to_lowercase().contains(query_lower))
         .map(|(group_id, _)| *group_id)
         .collect()
 }

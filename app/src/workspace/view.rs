@@ -17,6 +17,7 @@ pub(crate) mod openwarp_launch_modal;
 pub(crate) mod orchestration_launch_modal;
 pub(crate) mod right_panel;
 mod startup_directory;
+mod tab_group_drag;
 mod tab_grouping;
 #[cfg(test)]
 #[path = "view_tests.rs"]
@@ -1058,6 +1059,7 @@ pub struct Workspace {
     traffic_light_mouse_states: TrafficLightMouseStates,
     /// Tab groups in this workspace, keyed by id.
     pub(crate) tab_groups: HashMap<TabGroupId, TabGroup>,
+    tab_group_drag: tab_group_drag::TabGroupDrag,
     /// Per-group hover state for the horizontal tab bar.
     horizontal_tab_group_mouse_states: RefCell<HashMap<TabGroupId, HorizontalTabGroupMouseStates>>,
     tab_rename_editor: ViewHandle<EditorView>,
@@ -3479,6 +3481,7 @@ impl Workspace {
             tab_bar_hover_state: Default::default(),
             traffic_light_mouse_states: Default::default(),
             tab_groups: HashMap::new(),
+            tab_group_drag: Default::default(),
             horizontal_tab_group_mouse_states: RefCell::default(),
             tab_rename_editor: Self::tab_rename_editor(ctx),
             pane_rename_editor: Self::pane_rename_editor(ctx),
@@ -3871,6 +3874,7 @@ impl Workspace {
                 ctx.notify();
             }
             TabSettingsChangedEvent::UseVerticalTabs { .. } => {
+                self.tab_group_drag.cancel();
                 let vertical_tabs_enabled = *TabSettings::as_ref(ctx).use_vertical_tabs;
                 // During HOA onboarding, keep the vertical tabs panel open
                 // regardless of the setting so the callout stays anchored.
@@ -7597,10 +7601,7 @@ impl Workspace {
         // Seed the editor with the existing name, or the "New Group" default
         // label when the group is unnamed. `insert_selected_text` selects the
         // seeded text so the user can type to replace it instantly.
-        let seed_text = group
-            .name
-            .clone()
-            .unwrap_or_else(|| "New Group".to_string());
+        let seed_text = group.display_name();
 
         self.current_workspace_state
             .set_tab_group_being_renamed(group_id);
@@ -9644,6 +9645,7 @@ impl Workspace {
     }
 
     fn toggle_vertical_tabs_panel(&mut self, ctx: &mut ViewContext<Self>) {
+        self.tab_group_drag.cancel();
         self.vertical_tabs_panel_open = !self.vertical_tabs_panel_open;
         if !self.vertical_tabs_panel_open {
             self.close_vertical_tabs_settings_popup();
@@ -12384,6 +12386,9 @@ impl Workspace {
         let tab_data = self.tabs.remove(index);
 
         let removed_pane_group_id = tab_data.pane_group.id();
+        if self.tab_group_drag.involves(removed_pane_group_id) {
+            self.tab_group_drag.cancel();
+        }
         self.tab_mru_order.retain(|id| *id != removed_pane_group_id);
 
         // If the closed tab was a group member, prune the group when it now
@@ -16362,6 +16367,11 @@ impl Workspace {
                 // ctx.notify();
             }
             pane_group::Event::Escape => {
+                if self.tab_group_drag.is_active() {
+                    self.tab_group_drag.cancel();
+                    ctx.notify();
+                    return;
+                }
                 if self.current_workspace_state.is_resource_center_open {
                     self.current_workspace_state.is_resource_center_open = false;
                     ctx.notify();
@@ -19342,6 +19352,7 @@ impl Workspace {
                 let app_lost_focus = previous.stage == ApplicationStage::Active
                     && current.stage != ApplicationStage::Active;
                 if window_lost_focus || app_lost_focus {
+                    self.tab_group_drag.cancel();
                     TabShortcutModifierState::handle(ctx).update(ctx, |state, ctx| {
                         if state.clear_held_keys() {
                             ctx.notify();
@@ -20340,7 +20351,7 @@ impl Workspace {
                 ConstrainedBox::new(self.render_horizontal_tab_group_header(
                     group,
                     &mouse_states,
-                    is_collapsed,
+                    run_len,
                     any_member_active,
                     is_first_in_bar,
                     group_color,
@@ -20532,7 +20543,7 @@ impl Workspace {
         &self,
         group: &TabGroup,
         mouse_states: &HorizontalTabGroupMouseStates,
-        is_collapsed: bool,
+        member_count: usize,
         any_member_active: bool,
         is_first_in_bar: bool,
         group_color: Option<ColorU>,
@@ -20546,6 +20557,7 @@ impl Workspace {
 
         // When collapsed with an active hidden member, highlight the header
         // so the active state stays visible.
+        let is_collapsed = group.collapsed;
         let header_selected = is_collapsed && any_member_active;
 
         let member_kinds = self.compute_group_member_kinds(group.id, ctx);
@@ -20553,10 +20565,12 @@ impl Workspace {
         let is_being_renamed = self
             .current_workspace_state
             .is_tab_group_being_renamed(group_id);
-        let title = group
-            .name
-            .clone()
-            .unwrap_or_else(|| "New Group".to_string());
+        let title = group.display_name();
+        let count = || {
+            Text::new_inline(member_count.to_string(), font_family, 11.)
+                .with_color(main_text_color.into())
+                .finish()
+        };
         let show_header_pin = FeatureFlag::PinnedTabs.is_enabled() && group.pinned;
         let normal_right_pad = if is_collapsed { 8. } else { 9. };
 
@@ -20568,23 +20582,24 @@ impl Workspace {
             } else {
                 (8., normal_right_pad)
             };
-            Container::new(
-                Flex::row()
-                    .with_main_axis_size(MainAxisSize::Max)
-                    .with_main_axis_alignment(MainAxisAlignment::Center)
-                    .with_cross_axis_alignment(CrossAxisAlignment::Center)
-                    .with_spacing(6.)
-                    .with_child(render_group_member_icon_collage(
-                        &member_kinds,
-                        GROUP_ICON_COLLAGE_SIZE,
-                        appearance,
-                    ))
-                    .with_child(Shrinkable::new(1.0, name).finish())
-                    .finish(),
-            )
-            .with_padding_left(left_pad)
-            .with_padding_right(right_pad)
-            .finish()
+            let mut row = Flex::row()
+                .with_main_axis_size(MainAxisSize::Max)
+                .with_main_axis_alignment(MainAxisAlignment::Center)
+                .with_cross_axis_alignment(CrossAxisAlignment::Center)
+                .with_spacing(6.)
+                .with_child(render_group_member_icon_collage(
+                    &member_kinds,
+                    GROUP_ICON_COLLAGE_SIZE,
+                    appearance,
+                ))
+                .with_child(Shrinkable::new(1.0, name).finish());
+            if is_collapsed {
+                row.add_child(count());
+            }
+            Container::new(row.finish())
+                .with_padding_left(left_pad)
+                .with_padding_right(right_pad)
+                .finish()
         };
         // Overlays the right-justified pin, like a regular tab's close/pin slot.
         let with_pin = |inner: Box<dyn Element>| -> Box<dyn Element> {
@@ -20601,84 +20616,61 @@ impl Workspace {
             stack.finish()
         };
 
-        // Compact header: just the collage, like a tab dropping its title.
+        // At icon-only widths a collapsed group still needs to show its hidden tab count.
         let compact_content = Clipped::new(
             Flex::row()
                 .with_main_axis_size(MainAxisSize::Max)
                 .with_main_axis_alignment(MainAxisAlignment::Center)
                 .with_cross_axis_alignment(CrossAxisAlignment::Center)
-                .with_child(render_group_member_icon_collage(
-                    &member_kinds,
-                    TAB_INDICATOR_HEIGHT,
-                    appearance,
-                ))
+                .with_child(if is_collapsed {
+                    count()
+                } else {
+                    render_group_member_icon_collage(
+                        &member_kinds,
+                        TAB_INDICATOR_HEIGHT,
+                        appearance,
+                    )
+                })
                 .finish(),
         )
         .finish();
 
-        // Pinned group with a fixed name: show the pin, hide it as the header
-        // shrinks, then fall back to just the icon.
-        let content = if show_header_pin && !is_being_renamed {
-            let make_text = || {
-                Text::new_inline(title.clone(), font_family, 12.)
-                    .with_clip(ClipConfig::end())
-                    .with_color(main_text_color.into())
-                    .finish()
-            };
-            // A wide tab that group header that has space for the icon, title and pin.
-            let wide = with_pin(build_inner(make_text(), true));
-            let no_pin = build_inner(make_text(), false);
-            SizeConstraintSwitch::new(
-                // Enough room: name + pin.
-                wide,
-                vec![
-                    // Very narrow: icon only.
-                    (
-                        SizeConstraintCondition::WidthLessThan(COMPACT_TAB_WIDTH_THRESHOLD),
-                        compact_content,
-                    ),
-                    // Getting narrow: hide the pin.
-                    (
-                        SizeConstraintCondition::WidthLessThan(TAB_PIN_VANISH_THRESHOLD),
-                        no_pin,
-                    ),
-                ],
-            )
-            .finish()
-        } else {
-            let name: Box<dyn Element> = if is_being_renamed {
-                ConstrainedBox::new(vertical_tabs::render_inline_tab_rename_editor(
-                    &self.tab_group_rename_editor,
-                    appearance,
-                    ctx,
-                ))
-                .with_max_width(150.)
+        // The focused editor must stay visible even in a compact slot.
+        let content = if is_being_renamed {
+            let editor = ConstrainedBox::new(vertical_tabs::render_inline_tab_rename_editor(
+                &self.tab_group_rename_editor,
+                appearance,
+                ctx,
+            ))
+            .with_max_width(150.)
+            .finish();
+            Container::new(Align::new(editor).finish())
+                .with_horizontal_padding(4.)
                 .finish()
-            } else {
-                Text::new_inline(title.clone(), font_family, 12.)
+        } else {
+            let make_text = || {
+                Text::new_untranslated(title.clone(), font_family, 12.)
+                    .soft_wrap(false)
                     .with_clip(ClipConfig::end())
                     .with_color(main_text_color.into())
                     .finish()
             };
-            // The header row: icon collage + name. Reserve pin padding (both
-            // sides, so it stays centered) only when this header shows a pin.
-            let inner = build_inner(name, show_header_pin);
-            // Lay the pin over the row when pinned (here, only a pinned group
-            // mid-rename); otherwise use the bare row.
+            let count_space = if is_collapsed { 24. } else { 0. };
+            let mut compact = vec![(
+                SizeConstraintCondition::WidthLessThan(COMPACT_TAB_WIDTH_THRESHOLD + count_space),
+                compact_content,
+            )];
+            let no_pin = build_inner(make_text(), false);
             let full = if show_header_pin {
-                with_pin(inner)
+                compact.push((
+                    SizeConstraintCondition::WidthLessThan(TAB_PIN_VANISH_THRESHOLD + count_space),
+                    no_pin,
+                ));
+                with_pin(build_inner(make_text(), true))
             } else {
-                inner
+                no_pin
             };
-            SizeConstraintSwitch::new(
-                full,
-                vec![(
-                    // Very narrow: icon only.
-                    SizeConstraintCondition::WidthLessThan(COMPACT_TAB_WIDTH_THRESHOLD),
-                    compact_content,
-                )],
-            )
-            .finish()
+            SizeConstraintSwitch::new(full, compact).finish()
         };
 
         let header_active_bg = internal_colors::fg_overlay_2(theme);
@@ -20730,6 +20722,8 @@ impl Workspace {
             ctx.dispatch_typed_action(WorkspaceAction::ToggleTabGroupCollapsed(group_id));
         });
         header = header.on_double_click(move |ctx, _, _| {
+            // Undo the first click's toggle, as in the vertical group header.
+            ctx.dispatch_typed_action(WorkspaceAction::ToggleTabGroupCollapsed(group_id));
             ctx.dispatch_typed_action(WorkspaceAction::RenameTabGroup(group_id));
         });
 
@@ -25016,8 +25010,10 @@ impl TypedActionView for Workspace {
                 // If we are renaming a tab, finish the rename before dragging.
                 self.finish_tab_rename(ctx);
                 self.current_workspace_state.is_tab_being_dragged = true;
+                self.begin_tab_group_drag(ctx);
             }
             StartGroupDrag(_group_id) => {
+                self.tab_group_drag.cancel();
                 self.clear_tab_multi_selection(ctx);
                 self.finish_tab_group_rename(ctx);
             }
@@ -25434,8 +25430,13 @@ impl TypedActionView for Workspace {
                 tab_index,
                 tab_position,
             } => self.on_tab_drag(*tab_index, *tab_position, ctx),
-            DropTab => {
+            DropTab(cursor) => {
                 let is_cross_window = CrossWindowTabDrag::as_ref(ctx).is_active();
+                if is_cross_window {
+                    self.tab_group_drag.cancel();
+                } else {
+                    self.finish_tab_group_drag(*cursor, ctx);
+                }
                 let handed_off_tab_index =
                     CrossWindowTabDrag::as_ref(ctx)
                         .handed_off_target()
@@ -28110,6 +28111,8 @@ impl View for Workspace {
             );
         }
 
+        self.render_tab_group_drag_hint(&mut stack, appearance, app);
+
         // Cross-window ghost drag: floating chip that follows the cursor in the target window.
         // Added last so it renders on top of all other content.
         if FeatureFlag::DragTabsToWindows.is_enabled()
@@ -28374,6 +28377,7 @@ impl View for Workspace {
 
     /// Update this workspace when it has been closed, but may still be restored.
     fn on_window_closed(&mut self, ctx: &mut ViewContext<Self>) {
+        self.tab_group_drag.cancel();
         if !self.suppress_detach_panes_on_window_close {
             for pane_group in self.tab_views() {
                 pane_group.update(ctx, |pane_group, ctx| {
@@ -28937,6 +28941,7 @@ impl Workspace {
                 .unwrap_or(current_index)
         };
         if current_index >= self.tabs.len() {
+            self.tab_group_drag.cancel();
             return;
         }
         // Only detach when the drag leaves the active tab presentation on its
@@ -28966,6 +28971,7 @@ impl Workspace {
         };
 
         if CrossWindowTabDrag::as_ref(ctx).is_active() {
+            self.tab_group_drag.cancel();
             let window_id = ctx.window_id();
             let drag_result = CrossWindowTabDrag::handle(ctx)
                 .update(ctx, |drag, ctx| drag.on_drag(window_id, position, ctx));
@@ -29020,6 +29026,7 @@ impl Workspace {
         if let Some(tab_data) = self.tabs.get(current_index)
             && tab_data.detached
         {
+            self.tab_group_drag.cancel();
             return;
         }
 
@@ -29027,6 +29034,7 @@ impl Workspace {
         if (is_drag_outside_tab_bar || source_is_single_tab)
             && FeatureFlag::DragTabsToWindows.is_enabled()
         {
+            self.tab_group_drag.cancel();
             let source_was_single_tab = source_is_single_tab;
             if !source_was_single_tab && let Some(tab_data) = self.tabs.get_mut(current_index) {
                 tab_data.detached = true;
@@ -29157,6 +29165,7 @@ impl Workspace {
                 was_pinned && expanded_target.is_some() && !target_group_pinned;
 
             if expanded_target != source_group && !pinned_into_unpinned_group {
+                self.tab_group_drag.cancel();
                 // Check if a tab is being dragged out of a pinned group.
                 // If the tab is currently pinned, that means the user is
                 // repositioning it within the pinned area, and passed over
@@ -29214,6 +29223,12 @@ impl Workspace {
         } else {
             self.calculate_updated_tab_index(current_index, position, ctx)
         };
+
+        if self.tab_group_drag.is_active()
+            && self.handle_plain_tab_drag(current_index, new_index, use_vertical_tabs, ctx)
+        {
+            return;
+        }
 
         if new_index != current_index {
             // Do not allow a tab to swap places with a neighbouring tab if the

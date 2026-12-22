@@ -278,6 +278,15 @@ impl Workspace {
             return;
         }
 
+        self.new_tab_group_from_indices(&selected_indices, ctx);
+    }
+
+    /// Members are in tab order. A drag supplies exactly two, independent of the active tab.
+    pub(super) fn new_tab_group_from_indices(
+        &mut self,
+        selected_indices: &[usize],
+        ctx: &mut ViewContext<Self>,
+    ) {
         // Remember the groups the selected tabs are leaving so we can prune
         // any that become empty after the move.
         let previous_group_ids: HashSet<TabGroupId> = selected_indices
@@ -303,7 +312,7 @@ impl Workspace {
 
         // Assign membership and clear flags for every selected tab. The new
         // group is unpinned, so any selected tab in set as unpinned.
-        for &index in &selected_indices {
+        for &index in selected_indices {
             let tab = &mut self.tabs[index];
             tab.group_id = Some(group_id);
             tab.pinned = false;

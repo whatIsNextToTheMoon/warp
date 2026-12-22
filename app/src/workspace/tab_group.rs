@@ -35,6 +35,12 @@ pub struct TabGroup {
 }
 
 impl TabGroup {
+    pub(super) fn display_name(&self) -> String {
+        self.name
+            .clone()
+            .unwrap_or_else(|| crate::i18n::ui_str("New Group"))
+    }
+
     /// Creates a new, untitled, expanded tab group with a fresh id.
     pub fn new() -> Self {
         Self {
