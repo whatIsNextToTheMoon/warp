@@ -461,7 +461,7 @@ define_settings_group!(SessionSettings, settings: [
         surface: settings::SettingSurfaces::GUI,
         private: false,
         toml_path: "terminal.auto_query_github",
-        description: "Allow Warp to run gh pr view and gh repo view in the background.",
+        description: "Allow Warp to run gh for GitHub metadata and dynamic command completions.",
     },
     // Tracks whether the `gh` CLI is installed and authenticated on this machine.
     // Not synced because `gh` CLI availability is machine-specific.

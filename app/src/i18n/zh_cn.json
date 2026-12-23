@@ -978,7 +978,7 @@
   "PR link": "PR 链接",
   "Enable automatic GitHub queries (gh) in Settings > Features > Terminal.": "请在「设置 → 功能 → 终端」中开启「自动查询 GitHub（gh）」。",
   "Requires the GitHub CLI to be installed and authenticated": "需要安装 GitHub CLI 并登录",
-  "Periodically run gh pr view and gh repo view in the background. Turning this off does not affect local Git status or commands you run.": "定期在后台运行 gh pr view 和 gh repo view，查询拉取请求和仓库信息。关闭后不影响本地 Git 状态或手动执行的命令。",
+  "Run gh for PRs, repository information and dynamic completions. Turning this off does not affect local Git status or commands you run.": "允许 Warp 在后台运行 gh，定期查询 PR 和仓库信息，并提供动态补全。关闭不影响本地 Git 状态或手动执行的命令。",
   "Terminal OOM protection (GNOME)": "终端 OOM 保护（GNOME）",
   "Enable terminal OOM protection (GNOME)": "开启终端 OOM 保护（GNOME）",
   "Disable terminal OOM protection (GNOME)": "关闭终端 OOM 保护（GNOME）",

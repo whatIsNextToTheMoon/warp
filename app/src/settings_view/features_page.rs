@@ -7392,8 +7392,8 @@ impl SettingsWidget for AutoQueryGithubWidget {
     type View = FeaturesPageView;
 
     fn search_terms(&self) -> &str {
-        "automatic GitHub queries gh pr view gh repo view pull request \
-         自动查询 GitHub（gh） 后台 仓库 拉取请求"
+        "automatic GitHub queries gh pr view gh repo view pull request gh alias list completions \
+         自动查询 GitHub（gh） 后台 仓库 拉取请求 动态补全 别名"
     }
 
     fn render(
@@ -7426,7 +7426,7 @@ impl SettingsWidget for AutoQueryGithubWidget {
                 })
                 .finish(),
             Some(crate::i18n::ui_str(
-                "Periodically run gh pr view and gh repo view in the background. Turning this off \
+                "Run gh for PRs, repository information and dynamic completions. Turning this off \
                  does not affect local Git status or commands you run.",
             )),
         )

@@ -3,17 +3,21 @@ use std::iter::FromIterator;
 use std::sync::Arc;
 
 use itertools::Itertools;
+use settings::Setting as _;
 use typed_path::{TypedPath, TypedPathBuf};
 #[cfg(windows)]
 use typed_path::{UnixComponent, WindowsComponent, WindowsPrefix};
 use virtual_fs::{Stub, VirtualFS};
 use warp_completer::completer::{CompletionContext, EngineDirEntry, PathCompletionContext};
 use warp_completer::signatures::CommandRegistry;
-use warpui::App;
+use warp_features::FeatureFlag;
+use warpui::{App, SingletonEntity as _};
 
 use crate::completer::SessionContext;
+use crate::terminal::model::session::command_executor::NoOpCommandExecutor;
 use crate::terminal::model::session::command_executor::testing::TestCommandExecutor;
 use crate::terminal::model::session::{Session, SessionInfo};
+use crate::terminal::session_settings::SessionSettings;
 
 fn test_session_context(session: Session, cwd: TypedPathBuf, app: &App) -> SessionContext {
     app.read(|ctx| SessionContext::new(session, CommandRegistry::default().into(), cwd, ctx))
@@ -26,6 +30,38 @@ fn working_directory() -> TypedPathBuf {
     let cwd = TypedPathBuf::from_windows(shellexpand::tilde("~").into_owned());
 
     cwd
+}
+
+#[test]
+fn local_only_github_completion_generators_require_opt_in() {
+    let _flag_guard = FeatureFlag::WorkflowAliases.override_enabled(false);
+    App::test((), |mut app| async move {
+        crate::test_util::settings::initialize_settings_for_tests(&mut app);
+        let context = |app: &App| {
+            let session = Session::new(
+                SessionInfo::new_for_test(),
+                Arc::new(NoOpCommandExecutor::new()),
+            );
+            test_session_context(session, working_directory(), app)
+        };
+        let ctx = context(&app);
+        for cmd in [
+            "gh alias list",
+            "gh pr list",
+            " gh repo list",
+            "gh api graphql",
+            "GH.EXE alias list",
+        ] {
+            assert!(!ctx.allows_generator(cmd));
+        }
+        for cmd in ["git branch", "git config --get alias.gh", "ghq list"] {
+            assert!(ctx.allows_generator(cmd));
+        }
+        SessionSettings::handle(&app).update(&mut app, |settings, ctx| {
+            settings.auto_query_github.set_value(true, ctx).unwrap();
+        });
+        assert!(context(&app).allows_generator("gh alias list"));
+    });
 }
 
 #[test]

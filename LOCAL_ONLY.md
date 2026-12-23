@@ -17,7 +17,7 @@
 
 ## GitHub 后台查询
 
-「设置 → 功能 → 终端 → 自动查询 GitHub（gh）」默认关闭，升级后也无需修改配置。关闭时，Warp 不会为提示符、Agent 工具栏或代码审查自动运行 `gh pr view` 和 `gh repo view`。本地 Git 分支、改动统计、手动运行 `gh` 和主动创建 PR 不受影响。Shell 插件或其他程序自行运行的命令不由此开关控制。
+「设置 → 功能 → 终端 → 自动查询 GitHub（gh）」默认关闭，升级后也无需修改配置。关闭时，Warp 不会为提示符、Agent 工具栏或代码审查自动运行 `gh pr view` 和 `gh repo view`，内置补全也不会自动运行 `gh alias list` 等命令。本地 Git 分支、改动统计、静态补全、手动运行 `gh` 和主动创建 PR 不受影响。Shell 插件或其他程序自行运行的命令不由此开关控制。
 
 需要 PR 链接时，在设置中搜索 `gh`，或在本机 `settings.toml` 的 `[terminal]` 下设置 `auto_query_github = true`。启用后，Warp 按需查询 PR 和仓库信息，活跃的仓库订阅每分钟刷新一次。关闭开关会释放本机订阅，不删除自定义布局。垂直标签页里的「PR 链接」只控制显示。
 

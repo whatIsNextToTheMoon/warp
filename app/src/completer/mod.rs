@@ -22,6 +22,7 @@ use warp_util::path::{EscapeChar, ShellFamily};
 use warpui::{AppContext, SingletonEntity};
 
 use crate::terminal::model::session::{ExecuteCommandOptions, Session, SessionType};
+use crate::terminal::session_settings::SessionSettings;
 use crate::workflows::aliases::WorkflowAliases;
 
 lazy_static! {
@@ -40,6 +41,7 @@ lazy_static! {
 pub struct SessionContext {
     pub session: Arc<Session>,
     command_registry: Arc<CommandRegistry>,
+    auto_query_github: bool,
     pub current_working_directory: TypedPathBuf,
 
     /// Directory listings keyed by absolute path. Callers that must reflect a directory's
@@ -51,6 +53,17 @@ pub struct SessionContext {
 }
 
 impl SessionContext {
+    // Completion specs can run gh (including gh alias list) before the user even presses Enter.
+    fn allows_generator(&self, command: &str) -> bool {
+        self.auto_query_github
+            || !command
+                .split_ascii_whitespace()
+                .next()
+                .is_some_and(|program| {
+                    program.eq_ignore_ascii_case("gh") || program.eq_ignore_ascii_case("gh.exe")
+                })
+    }
+
     /// Lists `directory` afresh without permitting optional network-backed reads for local WSL
     /// sessions. Host-only WSL listings are not cached for guest completions.
     pub(crate) async fn refresh_directory_entries(
@@ -216,6 +229,9 @@ impl GeneratorContext for SessionContext {
         shell_command: &str,
         session_env_vars: Option<HashMap<String, String>>,
     ) -> Result<CommandOutput> {
+        if !self.allows_generator(shell_command) {
+            anyhow::bail!("Automatic GitHub CLI queries are disabled");
+        }
         let mut env_vars = session_env_vars.unwrap_or_default();
         // We need to run the command with the PATH var set explicitly even if we have session env vars
         // because if the user opened Warp through a parent process that didn't have the PATH var set
@@ -340,6 +356,8 @@ impl SessionContext {
         Self {
             session: session.into(),
             command_registry,
+            auto_query_github: ctx.has_singleton_model::<SessionSettings>()
+                && *SessionSettings::as_ref(ctx).auto_query_github,
             current_working_directory,
             cached_directory_entries: Arc::new(Default::default()),
             workflow_aliases,
