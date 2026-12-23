@@ -193,6 +193,17 @@ define_settings_group!(TerminalSettings, settings: [
         toml_path: "terminal.osc52_clipboard_access",
         description: "Controls whether terminal programs can access the system clipboard via OSC 52 escape sequences. Options: deny (default), write_only, read_write.",
     },
+    // Opt-in toggle for keeping one local shell ready for the next terminal tab or window.
+    prewarm_shell: PrewarmShell {
+        type: bool,
+        default: false,
+        supported_platforms: SupportedPlatforms::DESKTOP,
+        sync_to_cloud: SyncToCloud::Never,
+        surface: settings::SettingSurfaces::GUI,
+        private: false,
+        toml_path: "terminal.prewarm_shell",
+        description: "Keep one hidden local shell ready to make opening a new tab or window faster.",
+    },
     // Opt-in toggle for running terminal find on a background thread. Only consulted on
     // channels where `FeatureFlag::AsyncFind` is off; channels with the flag on force the
     // feature on and hide this toggle. See `is_async_find_enabled` for the composite check.

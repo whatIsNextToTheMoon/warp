@@ -422,6 +422,8 @@ use crate::terminal::session_settings::{
     SessionSettingsChangedEvent, WorkingDirectoryMode,
 };
 use crate::terminal::settings::{SpacingMode, TerminalSettings};
+#[cfg(feature = "local_tty")]
+use crate::terminal::settings::TerminalSettingsChangedEvent;
 #[cfg(feature = "integration_tests")]
 use crate::terminal::shared_session::SharedSessionSource;
 use crate::terminal::shared_session::{IsSharedSessionCreator, SharedSessionActionSource};
@@ -2987,6 +2989,22 @@ impl Workspace {
             }
         });
 
+        #[cfg(feature = "local_tty")]
+        ctx.subscribe_to_model(&TerminalSettings::handle(ctx), |me, _, event, ctx| {
+            if !matches!(event, TerminalSettingsChangedEvent::PrewarmShell { .. }) {
+                return;
+            }
+            if *TerminalSettings::as_ref(ctx).prewarm_shell {
+                me.prepare_prewarmed_shell(ctx);
+            } else {
+                for tab in &me.tabs {
+                    tab.pane_group.update(ctx, |pane_group, ctx| {
+                        pane_group.clear_prewarmed_shell(ctx);
+                    });
+                }
+            }
+        });
+
         ctx.subscribe_to_model(&referral_theme_status, |me, _, event, ctx| {
             me.handle_referral_theme_status_event(event, ctx);
         });
@@ -4476,6 +4494,8 @@ impl Workspace {
                     ctx,
                 );
                 self.check_and_trigger_onboarding(ctx);
+                #[cfg(feature = "local_tty")]
+                self.prepare_prewarmed_shell(ctx);
             }
             false
         } else {
@@ -12808,6 +12828,12 @@ impl Workspace {
     }
 
     pub fn add_terminal_tab(&mut self, hide_homepage: bool, ctx: &mut ViewContext<Self>) {
+        #[cfg(feature = "local_tty")]
+        if !hide_homepage && self.take_prewarmed_shell_into_new_tab(ctx) {
+            self.prepare_prewarmed_shell(ctx);
+            ctx.notify();
+            return;
+        }
         self.add_new_session_tab_with_default_mode(
             NewSessionSource::Tab,
             Some(ctx.window_id()),
@@ -12817,6 +12843,35 @@ impl Workspace {
             ctx,
         );
         ctx.notify();
+    }
+
+    #[cfg(feature = "local_tty")]
+    fn prepare_prewarmed_shell(&mut self, ctx: &mut ViewContext<Self>) {
+        if !*TerminalSettings::as_ref(ctx).prewarm_shell || self.tabs.is_empty() {
+            return;
+        }
+        self.active_tab_pane_group().update(ctx, |pane_group, ctx| {
+            pane_group.prepare_prewarmed_shell(ctx);
+        });
+    }
+
+    #[cfg(feature = "local_tty")]
+    fn take_prewarmed_shell_into_new_tab(
+        &mut self,
+        ctx: &mut ViewContext<Self>,
+    ) -> bool {
+        if !*TerminalSettings::as_ref(ctx).prewarm_shell || self.tabs.is_empty() {
+            return false;
+        }
+        let pane = self.active_tab_pane_group().update(ctx, |pane_group, ctx| {
+            pane_group.take_prewarmed_shell(ctx)
+        });
+        let Some(pane) = pane else {
+            return false;
+        };
+        let insert_index = self.active_tab_index.saturating_add(1).min(self.tabs.len());
+        self.add_tab_from_existing_pane(pane, insert_index, None, ctx);
+        true
     }
 
     fn add_get_started_tab(&mut self, ctx: &mut ViewContext<Self>) {
@@ -24475,6 +24530,12 @@ impl TypedActionView for Workspace {
                 }
             }
             AddTerminalTab { hide_homepage } => {
+                #[cfg(feature = "local_tty")]
+                if !hide_homepage && self.take_prewarmed_shell_into_new_tab(ctx) {
+                    self.prepare_prewarmed_shell(ctx);
+                    ctx.notify();
+                    return;
+                }
                 self.add_new_session_tab_internal_with_default_session_mode_behavior(
                     NewSessionSource::Tab,
                     Some(window_id),

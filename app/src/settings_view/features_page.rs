@@ -107,7 +107,8 @@ use crate::terminal::session_settings::{
 };
 use crate::terminal::settings::{
     AsyncFindEnabled, MaximumGridSize, Osc52ClipboardAccess, Osc52ClipboardAccessSetting,
-    ShowTerminalZeroStateBlock, TerminalSettings, TerminalSettingsChangedEvent, UseAudibleBell,
+    PrewarmShell, ShowTerminalZeroStateBlock, TerminalSettings, TerminalSettingsChangedEvent,
+    UseAudibleBell,
 };
 use crate::terminal::{BlockListSettings, PreserveInputFocusOnBlockSelection, SnackbarEnabled};
 use crate::undo_close::UndoCloseSettings;
@@ -801,6 +802,7 @@ pub fn init_actions_from_parent_view<T: Action + Clone>(
 pub enum FeaturesPageAction {
     ToggleCopyOnSelect,
     ToggleAsyncFind,
+    TogglePrewarmShell,
     ToggleNotifications,
     ToggleRestoreSession,
     ToggleAutocompleteSymbols,
@@ -1459,6 +1461,10 @@ impl FeaturesPageAction {
             Self::ToggleAsyncFind => TelemetryEvent::FeaturesPageAction {
                 action: "ToggleAsyncFind".to_string(),
                 value: to_string(*TerminalSettings::as_ref(ctx).async_find_enabled),
+            },
+            Self::TogglePrewarmShell => TelemetryEvent::FeaturesPageAction {
+                action: "TogglePrewarmShell".to_string(),
+                value: to_string(*TerminalSettings::as_ref(ctx).prewarm_shell),
             },
         }
     }
@@ -2372,6 +2378,13 @@ impl TypedActionView for FeaturesPageView {
                     );
                 });
             }
+            TogglePrewarmShell => {
+                TerminalSettings::handle(ctx).update(ctx, |terminal_settings, ctx| {
+                    report_if_error!(
+                        terminal_settings.prewarm_shell.toggle_and_save_value(ctx)
+                    );
+                });
+            }
         }
 
         send_telemetry_from_ctx!(action.telemetry_event(ctx), ctx);
@@ -3198,6 +3211,12 @@ impl FeaturesPageView {
             .is_supported_on_current_platform()
         {
             terminal_widgets.push(Box::new(AudibleBellWidget::default()));
+        }
+        if terminal_settings
+            .prewarm_shell
+            .is_supported_on_current_platform()
+        {
+            terminal_widgets.push(Box::new(PrewarmShellWidget::default()));
         }
 
         if FeatureFlag::AgentView.is_enabled() {
@@ -7613,6 +7632,55 @@ struct CopyOnSelectWidget {
 #[derive(Default)]
 struct ShowTerminalZeroStateBlockWidget {
     switch_state: SwitchStateHandle,
+}
+
+#[derive(Default)]
+struct PrewarmShellWidget {
+    switch_state: SwitchStateHandle,
+}
+
+impl SettingsWidget for PrewarmShellWidget {
+    type View = FeaturesPageView;
+
+    fn search_terms(&self) -> &str {
+        "prewarm shell startup faster new tab new window hidden terminal 预热 shell 新标签 新窗口"
+    }
+
+    fn render(
+        &self,
+        view: &Self::View,
+        appearance: &Appearance,
+        app: &AppContext,
+    ) -> Box<dyn Element> {
+        let terminal_settings = TerminalSettings::as_ref(app);
+        render_body_item::<FeaturesPageAction>(
+            crate::i18n::ui_str("Prewarm a local shell"),
+            None,
+            LocalOnlyIconState::for_setting(
+                PrewarmShell::storage_key(),
+                PrewarmShell::sync_to_cloud(),
+                &mut view
+                    .button_mouse_states
+                    .local_only_icon_tooltip_states
+                    .borrow_mut(),
+                app,
+            ),
+            ToggleState::Enabled,
+            appearance,
+            appearance
+                .ui_builder()
+                .switch(self.switch_state.clone())
+                .check(*terminal_settings.prewarm_shell)
+                .build()
+                .on_click(|ctx, _, _| {
+                    ctx.dispatch_typed_action(FeaturesPageAction::TogglePrewarmShell);
+                })
+                .finish(),
+            Some(crate::i18n::ui_str(
+                "Keep one hidden local shell ready so the next terminal tab or window can open with less startup delay.",
+            )),
+        )
+    }
 }
 
 impl SettingsWidget for ShowTerminalZeroStateBlockWidget {

@@ -3690,5 +3690,7 @@
   "{} tools available": "{} 个可用工具",
   "{}% off": "省 {}%",
   "→ accepts autosuggestions.": "→ 接受自动建议。",
-  "⏎ to send": "按 ⏎ 发送"
+  "⏎ to send": "按 ⏎ 发送",
+  "Prewarm a local shell": "预热本地 Shell",
+  "Keep one hidden local shell ready so the next terminal tab or window can open with less startup delay.": "保持一个隐藏的本地 Shell 就绪，让下一个终端标签页或窗口更快打开。"
 }

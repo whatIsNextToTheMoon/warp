@@ -973,6 +973,8 @@ pub struct PaneGroup {
 
     /// Tab-level custom title set via the rename-tab flow.
     custom_title: Option<String>,
+    /// One hidden local shell kept ready for opt-in session prewarming.
+    prewarmed_terminal_pane: Option<PaneId>,
 }
 
 /// A cloud orchestration parent whose direct children (per the server's
@@ -3309,6 +3311,7 @@ impl PaneGroup {
             transitively_shared_child_panes: HashMap::new(),
             child_agent_origin: None,
             custom_title: None,
+            prewarmed_terminal_pane: None,
         };
 
         // Notify any restored panes that they belong to this pane group.
@@ -3382,6 +3385,54 @@ impl PaneGroup {
             active_session: Some(terminal_pane_id),
         };
         (PaneData::new(pane_id), focus)
+    }
+
+    /// Starts one hidden local shell for the optional session prewarm pool.
+    #[cfg(feature = "local_tty")]
+    pub fn prepare_prewarmed_shell(&mut self, ctx: &mut ViewContext<Self>) {
+        if self.prewarmed_terminal_pane.is_some() {
+            return;
+        }
+        let startup_directory = self
+            .active_session_id(ctx)
+            .and_then(|session_id| self.startup_path_for_new_session(Some(session_id), ctx));
+        let (pane_data, _) = self.create_terminal_pane_data(
+            startup_directory,
+            HashMap::new(),
+            IsSharedSessionCreator::No,
+            None,
+            None,
+            ctx,
+        );
+        let pane_id = pane_data.id();
+        if self.attach_child_pane_off_tree(Box::new(pane_data), ctx).is_some() {
+            self.prewarmed_terminal_pane = Some(pane_id);
+        }
+    }
+
+    /// Removes and returns the hidden prewarmed pane so a workspace can make it visible.
+    #[cfg(feature = "local_tty")]
+    pub fn take_prewarmed_shell(
+        &mut self,
+        ctx: &mut ViewContext<Self>,
+    ) -> Option<Box<dyn AnyPaneContent>> {
+        let pane_id = self.prewarmed_terminal_pane.take()?;
+        if let Some(pane_data) = self.pane_contents.get(&pane_id) {
+            pane_data.as_pane().detach(self, DetachType::Moved, ctx);
+        }
+        self.pane_contents.remove(&pane_id)
+    }
+
+    /// Stops and removes the hidden shell when session prewarming is disabled.
+    #[cfg(feature = "local_tty")]
+    pub fn clear_prewarmed_shell(&mut self, ctx: &mut ViewContext<Self>) {
+        let Some(pane_id) = self.prewarmed_terminal_pane.take() else {
+            return;
+        };
+        self.panes.remove_hidden_pane(pane_id);
+        if let Some(pane_data) = self.pane_contents.remove(&pane_id) {
+            pane_data.as_pane().detach(self, DetachType::Closed, ctx);
+        }
     }
 
     fn create_cloud_mode_terminal(
