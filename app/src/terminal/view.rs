@@ -5436,12 +5436,14 @@ impl TerminalView {
 
     /// Whether this terminal needs PR info from the git status model.
     fn needs_pr_info(&self, ctx: &AppContext) -> bool {
-        self.needs_pr_info_for_chip_ui(ctx) || self.needs_pr_info_for_agent_context(ctx)
+        *SessionSettings::as_ref(ctx).auto_query_github
+            && (self.needs_pr_info_for_chip_ui(ctx) || self.needs_pr_info_for_agent_context(ctx))
     }
 
     fn should_retry_default_pr_chip_validation(ctx: &AppContext) -> bool {
         let settings = SessionSettings::as_ref(ctx);
-        FeatureFlag::GithubPrPromptChip.is_enabled()
+        *settings.auto_query_github
+            && FeatureFlag::GithubPrPromptChip.is_enabled()
             && settings.github_pr_chip_default_validation.is_suppressed()
             && matches!(*settings.saved_prompt, PromptSelection::Default)
     }
@@ -25602,6 +25604,7 @@ impl TerminalView {
                 self.update_git_status_subscription(ctx);
             }
             SessionSettingsChangedEvent::AgentToolbarChipSelectionSetting { .. }
+            | SessionSettingsChangedEvent::AutoQueryGithub { .. }
             | SessionSettingsChangedEvent::GithubPrChipDefaultValidation { .. } => {
                 self.update_git_status_subscription(ctx);
             }

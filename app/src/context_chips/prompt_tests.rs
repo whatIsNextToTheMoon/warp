@@ -1,4 +1,6 @@
 use serde_json::Value;
+use settings::Setting as _;
+use warp_features::FeatureFlag;
 use warp_server_auth::auth_state::AuthStateProvider;
 use warpui::{App, SingletonEntity};
 
@@ -72,7 +74,7 @@ fn test_prompt_settings() {
         initialize_app(&mut app);
 
         let session_settings = SessionSettings::handle(&app);
-        let default_prompt = PromptConfiguration::default_prompt();
+        let default_prompt = PromptConfiguration::default_prompt_with_pr_chip_suppressed(true);
 
         let prompt = app.add_singleton_model(Prompt::new);
 
@@ -113,5 +115,28 @@ fn test_prompt_settings() {
         session_settings.read(&app, |settings, _| {
             assert_eq!(settings.saved_prompt.to_owned(), PromptSelection::Default);
         });
+    });
+}
+
+#[test]
+fn local_only_github_queries_are_opt_in_and_update_the_live_prompt() {
+    let _flag_guard = FeatureFlag::GithubPrPromptChip.override_enabled(true);
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+        let settings = SessionSettings::handle(&app);
+        let prompt = app.add_singleton_model(Prompt::new);
+        let check = |app: &App, enabled| {
+            let chips = prompt.read(app, |prompt, _| prompt.chip_kinds());
+            assert_eq!(chips.contains(&ContextChipKind::GithubPullRequest), enabled);
+            assert!(chips.contains(&ContextChipKind::ShellGitBranch));
+            assert!(chips.contains(&ContextChipKind::GitDiffStats));
+        };
+        check(&app, false);
+        for enabled in [true, false] {
+            settings.update(&mut app, |settings, ctx| {
+                settings.auto_query_github.set_value(enabled, ctx).unwrap();
+            });
+            check(&app, enabled);
+        }
     });
 }

@@ -453,6 +453,16 @@ define_settings_group!(SessionSettings, settings: [
         toml_path: "notifications.toast_duration_secs",
         description: "How long notification toasts are displayed, in seconds.",
     },
+    auto_query_github: AutoQueryGithub {
+        type: bool,
+        default: false,
+        supported_platforms: SupportedPlatforms::ALL,
+        sync_to_cloud: SyncToCloud::Never,
+        surface: settings::SettingSurfaces::GUI,
+        private: false,
+        toml_path: "terminal.auto_query_github",
+        description: "Allow Warp to run gh pr view and gh repo view in the background.",
+    },
     // Tracks whether the `gh` CLI is installed and authenticated on this machine.
     // Not synced because `gh` CLI availability is machine-specific.
     github_pr_chip_default_validation: GithubPrChipDefaultValidation {

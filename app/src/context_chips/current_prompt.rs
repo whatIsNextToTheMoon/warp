@@ -1042,7 +1042,10 @@ impl CurrentPrompt {
         // For periodically-updated chips, we have to check if context chips were disabled while
         // waiting on the timer. This protects against race conditions between aborting the
         // previous refresh handle and starting the next one.
-        if !self.active(ctx) {
+        if !self.active(ctx)
+            || (matches!(chip_kind, ContextChipKind::GithubPullRequest)
+                && !*SessionSettings::as_ref(ctx).auto_query_github)
+        {
             return;
         }
 
@@ -1236,8 +1239,13 @@ impl CurrentPrompt {
             );
         }
 
+        // Saved layouts can still contain the PR chip. Without a repo model it runs gh in the shell.
+        if !*SessionSettings::as_ref(ctx).auto_query_github {
+            chips.retain(|chip| *chip != ContextChipKind::GithubPullRequest);
+        }
         chips
     }
+
     /// Chips whose values we should actively maintain in state.
     fn chips_to_run(&self, ctx: &AppContext) -> Vec<ContextChipKind> {
         self.chips_to_run_for_surfaces(self.active_surfaces(ctx), ctx)

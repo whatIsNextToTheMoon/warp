@@ -15,6 +15,12 @@
 
 为兼容上游现有模拟云测试，`warp_features/test-util` 允许测试使用云逻辑；本地模式回归测试用线程局部门禁关闭云功能。发行构建不启用此测试 feature。HTTP / WebSocket 测试始终禁止访问真实 Warp 服务。
 
+## GitHub 后台查询
+
+「设置 → 功能 → 终端 → 自动查询 GitHub（gh）」默认关闭，升级后也无需修改配置。关闭时，Warp 不会为提示符、Agent 工具栏或代码审查自动运行 `gh pr view` 和 `gh repo view`。本地 Git 分支、改动统计、手动运行 `gh` 和主动创建 PR 不受影响。Shell 插件或其他程序自行运行的命令不由此开关控制。
+
+需要 PR 链接时，在设置中搜索 `gh`，或在本机 `settings.toml` 的 `[terminal]` 下设置 `auto_query_github = true`。启用后，Warp 按需查询 PR 和仓库信息，活跃的仓库订阅每分钟刷新一次。关闭开关会释放本机订阅，不删除自定义布局。垂直标签页里的「PR 链接」只控制显示。
+
 ## 子进程内存耗尽（Arch Linux / GNOME）
 
 「设置 → 功能 → 系统 → 终端 OOM 保护（GNOME）」默认关闭，可搜索 `OOM` 或「内存耗尽」。开关只保存在当前用户的 Warp 本机设置（`settings.toml` 的 `[system]` 下的 `terminal_oom_protection`）。开启或关闭后，完全退出 Warp，再从 GNOME 应用图标启动。设置页会显示本次是否生效。
@@ -60,7 +66,7 @@ Codex 和 Claude Code 默认按事件区分铃声，无需修改配置：
 
 1. 原有终端 / 编辑器 / i18n 回归，加上 `local_only_` 凭据、同步、设置导航、HTTP / SSE / WebSocket 回归。
 2. 构建实际发行二进制，再由 `script/linux/test_local_only_release.py` 在临时 XDG 目录、Xvfb 和独立 D-Bus 会话下启动，验证交互 shell、跨标签页图片隔离，并用两个模拟 CLI 验证接入、切换、输入和尺寸恢复。
-3. 使用 `strace` 观察启动及后续后台任务窗口；拒绝任何外部 IP 连接或 DNS 请求，失败时保留诊断 artifact。
+3. 使用 `strace` 观察启动及后续后台任务窗口；拒绝任何外部 IP 连接或 DNS 请求，失败时保留诊断 artifact。在临时 Git 仓库中使用模拟的 `gh`，确认切换分支并等过一个刷新周期后，只有手动输入的命令运行过。
 4. 测试 OOM 保护默认关闭、开关持久化、scope 匹配与设置搜索；打包后确认 Arch 包不含 systemd 覆盖配置再发布。
 
 该检查覆盖 Linux x86_64 的冷启动及单元测试中的旧数据路径，不代表穷尽所有用户操作，也未验证 macOS、Windows、WebAssembly 发行构建。

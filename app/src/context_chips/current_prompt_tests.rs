@@ -45,6 +45,8 @@ use crate::terminal::model::block::BlockMetadata;
 use crate::terminal::model::session::{
     CommandExecutor, ExecuteCommandOptions, SessionInfo, Sessions,
 };
+#[cfg(feature = "local_fs")]
+use crate::terminal::session_settings::AutoQueryGithub;
 use crate::terminal::session_settings::{
     AgentToolbarChipSelection, CLIAgentToolbarChipSelection, SessionSettings, ToolbarChipSelection,
 };
@@ -332,15 +334,20 @@ fn test_github_pr_chip_runtime_policy_configuration() {
         .expect("github pr chip should exist");
     let policy = chip.runtime_policy();
 
-    assert!(matches!(
-        chip.generator(),
-        PromptGenerator::Contextual { .. }
-    ));
-    assert!(policy.required_executables().is_empty());
-    assert_eq!(policy.shell_command_timeout(), None);
-    assert!(!policy.suppress_on_failure());
-    assert!(policy.fingerprint_inputs().is_empty());
-    assert!(policy.invalidate_on_commands().is_empty());
+    assert!(matches!(chip.generator(), PromptGenerator::ShellCommand(_)));
+    assert!(policy.required_executables().iter().any(|cmd| cmd == "gh"));
+    assert_eq!(
+        policy.shell_command_timeout(),
+        Some(std::time::Duration::from_secs(5))
+    );
+    assert!(policy.suppress_on_failure());
+    assert!(!policy.fingerprint_inputs().is_empty());
+    assert!(
+        policy
+            .invalidate_on_commands()
+            .iter()
+            .any(|cmd| cmd == "gh")
+    );
 }
 
 #[test]
@@ -507,10 +514,14 @@ fn test_disabling_chips() {
 
 #[test]
 fn test_chips_to_run_only_includes_active_surface_configurations() {
+    let _flag_guard = FeatureFlag::GithubPrPromptChip.override_enabled(true);
     App::test((), |mut app| async move {
         app.add_singleton_model(|_| {
             Prompt::mock_with(
-                [ContextChipKind::Username],
+                [
+                    ContextChipKind::Username,
+                    ContextChipKind::GithubPullRequest,
+                ],
                 false,
                 WarpPromptSeparator::None,
             )
@@ -535,7 +546,9 @@ fn test_chips_to_run_only_includes_active_surface_configurations() {
                             left: vec![AgentToolbarItemKind::ContextChip(
                                 ContextChipKind::WorkingDirectory,
                             )],
-                            right: vec![],
+                            right: vec![AgentToolbarItemKind::ContextChip(
+                                ContextChipKind::GithubPullRequest,
+                            )],
                         },
                         ctx,
                     )
@@ -547,7 +560,9 @@ fn test_chips_to_run_only_includes_active_surface_configurations() {
                             left: vec![AgentToolbarItemKind::ContextChip(
                                 ContextChipKind::ShellGitBranch,
                             )],
-                            right: vec![],
+                            right: vec![AgentToolbarItemKind::ContextChip(
+                                ContextChipKind::GithubPullRequest,
+                            )],
                         },
                         ctx,
                     )
@@ -596,6 +611,33 @@ fn test_chips_to_run_only_includes_active_surface_configurations() {
                     ContextChipKind::ShellGitBranch,
                 ]
             );
+        });
+
+        SessionSettings::handle(&app).update(&mut app, |settings, ctx| {
+            settings.auto_query_github.set_value(true, ctx).unwrap();
+        });
+        app.read(|ctx| {
+            let prompt = current_prompt.as_ref(ctx);
+            for surfaces in [
+                ActiveChipSurfaces {
+                    prompt: true,
+                    ..Default::default()
+                },
+                ActiveChipSurfaces {
+                    agent_footer: true,
+                    ..Default::default()
+                },
+                ActiveChipSurfaces {
+                    cli_agent_footer: true,
+                    ..Default::default()
+                },
+            ] {
+                assert!(
+                    prompt
+                        .chips_to_run_for_surfaces(surfaces, ctx)
+                        .contains(&ContextChipKind::GithubPullRequest)
+                );
+            }
         });
     });
 }
@@ -972,7 +1014,11 @@ fn test_git_status_pr_info_updates_github_pr_chip_value() {
                 WarpPromptSeparator::None,
             )
         });
-        app.add_singleton_model(SessionSettings::new_with_defaults);
+        app.add_singleton_model(|ctx| {
+            let mut settings = SessionSettings::new_with_defaults(ctx);
+            settings.auto_query_github = AutoQueryGithub::new(Some(true));
+            settings
+        });
         app.add_singleton_model(|_ctx| {
             settings::PublicPreferences::new(
                 Box::<user_preferences::in_memory::InMemoryPreferences>::default(),

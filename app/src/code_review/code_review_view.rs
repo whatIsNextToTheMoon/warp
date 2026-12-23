@@ -128,6 +128,7 @@ use crate::terminal::cli_agent::{
     build_selection_line_range_prompt, build_selection_substring_prompt,
 };
 use crate::terminal::input::MenuPositioning;
+use crate::terminal::session_settings::{SessionSettings, SessionSettingsChangedEvent};
 use crate::terminal::view::{CliAgentRouting, InitProjectModel, TerminalAction, TerminalView};
 use crate::ui_components::buttons::icon_button_with_color;
 use crate::ui_components::dialog::{Dialog, dialog_styles};
@@ -716,8 +717,14 @@ impl CodeReviewView {
         self.is_open = true;
 
         ctx.subscribe_to_model(&self.diff_state_model, Self::handle_diff_state_model_event);
+        ctx.subscribe_to_model(&SessionSettings::handle(ctx), |me, _, event, ctx| {
+            if matches!(event, SessionSettingsChangedEvent::AutoQueryGithub { .. }) {
+                me.sync_github_repo_model(ctx);
+                me.update_git_operations_ui(ctx);
+            }
+        });
         self.subscribe_to_git_repo_status_model(ctx);
-        self.subscribe_to_github_repo_model(ctx);
+        self.sync_github_repo_model(ctx);
         if self.repo_path().is_some() {
             self.fetch_branches_and_setup_dropdown(ctx);
         }
@@ -782,6 +789,7 @@ impl CodeReviewView {
         }
 
         ctx.unsubscribe_to_model(&self.diff_state_model);
+        ctx.unsubscribe_to_model(&SessionSettings::handle(ctx));
         self.unsubscribe_from_git_repo_status_model(ctx);
         self.unsubscribe_from_github_repo_model(ctx);
 
@@ -6409,8 +6417,14 @@ impl CodeReviewView {
         self.git_repo_status = Some(handle);
     }
 
-    /// Subscribes to the per-repo GitHub-info model.
-    fn subscribe_to_github_repo_model(&mut self, ctx: &mut ViewContext<Self>) {
+    fn sync_github_repo_model(&mut self, ctx: &mut ViewContext<Self>) {
+        if !*SessionSettings::as_ref(ctx).auto_query_github {
+            self.unsubscribe_from_github_repo_model(ctx);
+            return;
+        }
+        if self.github_repo_model.is_some() {
+            return;
+        }
         let Some(repo) = self.repo_path().cloned() else {
             return;
         };

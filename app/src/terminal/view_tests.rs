@@ -81,7 +81,9 @@ use crate::terminal::model::block::AgentViewVisibility;
 use crate::terminal::model::blocks::{TotalIndex, insert_block};
 use crate::terminal::model::terminal_model::WithinBlock;
 use crate::terminal::model::test_utils::{TestBlockListBuilder, block_size};
-use crate::terminal::session_settings::AgentToolbarChipSelection;
+use crate::terminal::session_settings::{
+    AgentToolbarChipSelection, GithubPrPromptChipDefaultValidation,
+};
 use crate::terminal::shared_session::shared_handlers::{
     RemoteUpdateGuard, apply_cli_agent_state_update,
 };
@@ -7241,6 +7243,26 @@ fn test_fish_vim_banner_off() {
             "Banner should not have opened"
         );
     })
+}
+
+#[test]
+fn local_only_github_queries_gate_default_chip_retries() {
+    let _flag_guard = FeatureFlag::GithubPrPromptChip.override_enabled(true);
+    App::test((), |mut app| async move {
+        crate::test_util::settings::initialize_settings_for_tests(&mut app);
+        let settings = SessionSettings::handle(&app);
+        settings.update(&mut app, |settings, ctx| {
+            settings
+                .github_pr_chip_default_validation
+                .set_value(GithubPrPromptChipDefaultValidation::Suppressed, ctx)
+                .unwrap();
+        });
+        assert!(!app.read(TerminalView::should_retry_default_pr_chip_validation));
+        settings.update(&mut app, |settings, ctx| {
+            settings.auto_query_github.set_value(true, ctx).unwrap();
+        });
+        assert!(app.read(TerminalView::should_retry_default_pr_chip_validation));
+    });
 }
 
 #[test]

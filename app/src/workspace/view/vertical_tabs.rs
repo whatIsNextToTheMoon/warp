@@ -6224,17 +6224,21 @@ pub(super) fn render_settings_popup(
             .with_margin_bottom(4.)
             .finish();
             popup_col.add_child(show_header);
-            let pr_validation_suppressed = SessionSettings::as_ref(app)
-                .github_pr_chip_default_validation
-                .is_suppressed();
-            let pr_link_info_tooltip = if show_pr_link && pr_validation_suppressed {
-                Some(ShowToggleInfoTooltip {
-                    mouse_state: state.show_pr_link_info_tooltip_mouse_state.clone(),
-                    tooltip_text: "Requires the GitHub CLI to be installed and authenticated",
-                })
+            let settings = SessionSettings::as_ref(app);
+            let pr_link_hint = if !*settings.auto_query_github {
+                Some("Enable automatic GitHub queries (gh) in Settings > Features > Terminal.")
+            } else if settings.github_pr_chip_default_validation.is_suppressed() {
+                Some("Requires the GitHub CLI to be installed and authenticated")
             } else {
                 None
             };
+            let pr_link_info_tooltip =
+                pr_link_hint
+                    .filter(|_| show_pr_link)
+                    .map(|tooltip_text| ShowToggleInfoTooltip {
+                        mouse_state: state.show_pr_link_info_tooltip_mouse_state.clone(),
+                        tooltip_text,
+                    });
 
             popup_col.add_child(render_show_toggle_option(
                 "PR link",
@@ -6471,7 +6475,9 @@ fn render_show_toggle_option(
     let ui_builder = appearance.ui_builder().clone();
 
     let info_mouse_state = info_tooltip.as_ref().map(|t| t.mouse_state.clone());
-    let info_tooltip_text = info_tooltip.as_ref().map(|t| t.tooltip_text.to_string());
+    let info_tooltip_text = info_tooltip
+        .as_ref()
+        .map(|t| crate::i18n::ui_str(t.tooltip_text));
 
     Hoverable::new(mouse_state, move |hover_state| {
         let check_icon: Box<dyn Element> = if is_enabled {

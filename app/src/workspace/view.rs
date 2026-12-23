@@ -23677,6 +23677,9 @@ impl Workspace {
             }
         }
 
+        if *session_settings.auto_query_github {
+            context.set.insert(flags::AUTO_QUERY_GITHUB);
+        }
         let terminal_settings = TerminalSettings::as_ref(app);
         if *terminal_settings.use_audible_bell {
             context.set.insert(flags::USE_AUDIBLE_BELL_CONTEXT_FLAG);

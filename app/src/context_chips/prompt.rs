@@ -219,7 +219,8 @@ impl Prompt {
         let settings = session_settings.as_ref(ctx);
         match settings.saved_prompt.clone() {
             PromptSelection::Default => {
-                let suppress_pr = settings.github_pr_chip_default_validation.is_suppressed();
+                let suppress_pr = !*settings.auto_query_github
+                    || settings.github_pr_chip_default_validation.is_suppressed();
                 PromptConfiguration::default_prompt_with_pr_chip_suppressed(suppress_pr)
             }
             PromptSelection::CustomChipSelection(config) => config.normalize_custom_prompt_config(),
@@ -271,6 +272,7 @@ impl Prompt {
         if matches!(
             event,
             SessionSettingsChangedEvent::SavedPrompt { .. }
+                | SessionSettingsChangedEvent::AutoQueryGithub { .. }
                 | SessionSettingsChangedEvent::GithubPrChipDefaultValidation { .. }
         ) {
             log::debug!("Loading new prompt configuration");

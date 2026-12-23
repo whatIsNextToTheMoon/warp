@@ -102,7 +102,7 @@ use crate::terminal::session_settings::StartupShellOverride;
 #[cfg(feature = "local_tty")]
 use crate::terminal::session_settings::WorkingDirectoryConfig;
 use crate::terminal::session_settings::{
-    Notifications, NotificationsMode, NotificationsSettings, SessionSettings,
+    AutoQueryGithub, Notifications, NotificationsMode, NotificationsSettings, SessionSettings,
     SessionSettingsChangedEvent, ShouldConfirmCloseSession,
 };
 use crate::terminal::settings::{
@@ -301,6 +301,14 @@ pub fn init_actions_from_parent_view<T: Action + Clone>(
             InputSettings::as_ref(app)
                 .syntax_highlighting
                 .is_supported_on_current_platform(),
+        ),
+        ToggleSettingActionPair::new(
+            "automatic GitHub queries (gh)",
+            builder(SettingsAction::FeaturesPageToggle(
+                FeaturesPageAction::ToggleAutoQueryGithub,
+            )),
+            context,
+            flags::AUTO_QUERY_GITHUB,
         ),
         ToggleSettingActionPair::new(
             "audible terminal bell",
@@ -812,6 +820,7 @@ pub enum FeaturesPageAction {
     ToggleMiddleClickPaste,
     ToggleCodeAsDefaultEditor,
     ToggleShowInputHintText,
+    ToggleAutoQueryGithub,
     ToggleUseAudibleBell,
     ToggleShowTerminalZeroStateBlock,
     TogglePreferLowPowerGPU,
@@ -1264,6 +1273,10 @@ impl FeaturesPageAction {
             Self::ResetWordCharAllowlist => TelemetryEvent::FeaturesPageAction {
                 action: "ResetWordCharAllowlist".to_string(),
                 value: String::new(),
+            },
+            Self::ToggleAutoQueryGithub => TelemetryEvent::FeaturesPageAction {
+                action: "ToggleAutoQueryGithub".to_string(),
+                value: to_string(*SessionSettings::as_ref(ctx).auto_query_github),
             },
             Self::ToggleUseAudibleBell => {
                 let terminal_settings = TerminalSettings::as_ref(ctx);
@@ -2082,6 +2095,11 @@ impl TypedActionView for FeaturesPageView {
             ResetWordCharAllowlist => {
                 SemanticSelection::handle(ctx).update(ctx, |selection, ctx| {
                     report_if_error!(selection.word_char_allowlist.set_value_to_default(ctx));
+                });
+            }
+            ToggleAutoQueryGithub => {
+                SessionSettings::handle(ctx).update(ctx, |settings, ctx| {
+                    report_if_error!(settings.auto_query_github.toggle_and_save_value(ctx));
                 });
             }
             ToggleUseAudibleBell => {
@@ -3186,6 +3204,7 @@ impl FeaturesPageView {
             terminal_widgets.push(Box::new(ShowTerminalZeroStateBlockWidget::default()));
         }
 
+        terminal_widgets.push(Box::new(AutoQueryGithubWidget::default()));
         terminal_widgets.push(Box::new(SmartSelectWidget::default()));
         terminal_widgets.push(Box::new(CopyOnSelectWidget::default()));
         terminal_widgets.push(Box::new(Osc52ClipboardAccessWidget::default()));
@@ -7360,6 +7379,56 @@ impl SettingsWidget for FocusReportingWidget {
                 })
                 .finish(),
             None,
+        )
+    }
+}
+
+#[derive(Default)]
+struct AutoQueryGithubWidget {
+    switch_state: SwitchStateHandle,
+}
+
+impl SettingsWidget for AutoQueryGithubWidget {
+    type View = FeaturesPageView;
+
+    fn search_terms(&self) -> &str {
+        "automatic GitHub queries gh pr view gh repo view pull request \
+         自动查询 GitHub（gh） 后台 仓库 拉取请求"
+    }
+
+    fn render(
+        &self,
+        view: &Self::View,
+        appearance: &Appearance,
+        app: &AppContext,
+    ) -> Box<dyn Element> {
+        render_body_item::<FeaturesPageAction>(
+            crate::i18n::ui_str("Automatic GitHub queries (gh)"),
+            None,
+            LocalOnlyIconState::for_setting(
+                AutoQueryGithub::storage_key(),
+                AutoQueryGithub::sync_to_cloud(),
+                &mut view
+                    .button_mouse_states
+                    .local_only_icon_tooltip_states
+                    .borrow_mut(),
+                app,
+            ),
+            ToggleState::Enabled,
+            appearance,
+            appearance
+                .ui_builder()
+                .switch(self.switch_state.clone())
+                .check(*SessionSettings::as_ref(app).auto_query_github)
+                .build()
+                .on_click(|ctx, _, _| {
+                    ctx.dispatch_typed_action(FeaturesPageAction::ToggleAutoQueryGithub);
+                })
+                .finish(),
+            Some(crate::i18n::ui_str(
+                "Periodically run gh pr view and gh repo view in the background. Turning this off \
+                 does not affect local Git status or commands you run.",
+            )),
         )
     }
 }

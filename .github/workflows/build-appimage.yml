@@ -69,6 +69,10 @@ jobs:
           or test(lightbox::viewport::tests::)
           or test(root_view::tests::test_sync_)
           or test(local_only_)
+          or test(context_chips::prompt::tests::test_prompt_settings)
+          or test(test_github_pr_chip_runtime_policy_configuration)
+          or test(test_chips_to_run_only_includes_active_surface_configurations)
+          or test(test_git_status_pr_info_updates_github_pr_chip_value)
           or test(terminal_image_)
           or test(divider_drag_)
           or test(tab_group_drag::tests::)
@@ -173,7 +177,7 @@ jobs:
           # consumes that binary inside its makepkg container.
           ./script/linux/bundle -c oss --packages "" --release-tag "$GIT_RELEASE_TAG"
 
-      - name: Verify local-only startup, network isolation, images and local attach
+      - name: Verify local-only startup, GitHub opt-in, network isolation, images and local attach
         env:
           WARP_LOCAL_SMOKE_DIR: ${{ runner.temp }}/warp-local-only-smoke
           LIBGL_ALWAYS_SOFTWARE: "1"

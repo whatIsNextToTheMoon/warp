@@ -1,7 +1,18 @@
 use warpui::App;
 
-use super::{AudibleBellWidget, DesktopNotificationsWidget, FeaturesPageView, PageType};
-use crate::settings_view::settings_page::FilteredPageType;
+use super::{
+    AudibleBellWidget, AutoQueryGithubWidget, DesktopNotificationsWidget, FeaturesPageView,
+    PageType,
+};
+use crate::settings_view::settings_page::{FilteredPageType, SettingsWidget, search_terms_match};
+
+#[test]
+fn local_only_github_query_setting_is_searchable_by_command() {
+    let widget = AutoQueryGithubWidget::default();
+    for query in ["gh repo view", "gh pr view", "自动查询 GitHub", "后台 PR"] {
+        assert!(search_terms_match(widget.search_terms(), query));
+    }
+}
 
 #[cfg(target_os = "linux")]
 #[test]
