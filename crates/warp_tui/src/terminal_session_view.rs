@@ -15,8 +15,8 @@ use warp::editor::{CodeEditorModel, CodeEditorModelEvent};
 #[cfg(feature = "voice_input")]
 use warp::settings::TuiVoiceSettings;
 use warp::settings::{
-    AISettings, AISettingsChangedEvent, AppEditorSettings, SettingsFileError, TuiStatuslineConfig,
-    TuiTheme, TuiThemeSettings,
+    AISettings, AISettingsChangedEvent, AppEditorSettings, IapRoutingSettings, SettingsFileError,
+    TuiStatuslineConfig, TuiTheme, TuiThemeSettings,
 };
 #[cfg(feature = "voice_input")]
 use warp::tui_export::slash_commands;
@@ -51,7 +51,7 @@ use warp::tui_export::{
     maybe_build_ai_query_upsert_event, prepare_conversation_block_restoration,
     record_autodetection_toggle_from_slash_command, record_saved_prompt_accepted,
     record_static_slash_command_accepted, saved_prompt_text_for_id,
-    slash_command_selection_behavior, throttle,
+    slash_command_selection_behavior, throttle, ui_str,
 };
 use warp_core::channel::{Channel, ChannelState};
 use warp_editor::model::CoreEditorModel;
@@ -4884,6 +4884,9 @@ impl TuiTerminalSessionView {
             SlashCommandKind::Theme => {
                 self.toggle_theme(command.name, argument.map(String::as_str), ctx);
             }
+            SlashCommandKind::Iap => {
+                self.configure_iap(command.name, argument.map(String::as_str), ctx);
+            }
             SlashCommandKind::CloudAgent
             | SlashCommandKind::AddMcp
             | SlashCommandKind::CreateEnvironment
@@ -5062,6 +5065,48 @@ impl TuiTerminalSessionView {
                 self.show_transient_hint(VIM_MODE_PERSISTENCE_FAILED_HINT.to_owned(), ctx);
             }
         }
+        record_static_slash_command_accepted(command_name, true, ctx);
+    }
+
+    fn configure_iap(
+        &mut self,
+        command_name: &'static str,
+        argument: Option<&str>,
+        ctx: &mut ViewContext<Self>,
+    ) {
+        self.input_view.update(ctx, |input, ctx| input.clear(ctx));
+        if !ctx.has_singleton_model::<IapRoutingSettings>() {
+            self.show_error_hint(
+                ui_str("IAP routing is only available on staging builds."),
+                ctx,
+            );
+            return;
+        }
+        let enabled = match argument.unwrap_or("status").trim() {
+            "" | "status" => None,
+            "on" => Some(true),
+            "off" => Some(false),
+            _ => {
+                self.show_error_hint(ui_str("Usage: /iap [status|on|off]"), ctx);
+                return;
+            }
+        };
+        if let Some(enabled) = enabled {
+            let result = IapRoutingSettings::handle(ctx).update(ctx, |settings, ctx| {
+                settings.routing_enabled.set_value(enabled, ctx)
+            });
+            if let Err(error) = result {
+                log::warn!("Failed to save IAP routing preference: {error}");
+                self.show_error_hint(ui_str("Could not save IAP routing preference."), ctx);
+                return;
+            }
+        }
+        let message = if *IapRoutingSettings::as_ref(ctx).routing_enabled {
+            "IAP routing for staging requests is on."
+        } else {
+            "IAP routing for staging requests is off."
+        };
+        self.show_success_hint(ui_str(message), ctx);
         record_static_slash_command_accepted(command_name, true, ctx);
     }
 

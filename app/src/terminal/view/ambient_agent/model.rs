@@ -1081,6 +1081,7 @@ impl AmbientAgentViewModel {
                     | Harness::OpenCode
                     | Harness::Gemini
                     | Harness::Pi
+                    | Harness::Antigravity
                     | Harness::Unknown => None,
                 });
 

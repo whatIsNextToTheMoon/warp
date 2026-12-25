@@ -605,6 +605,9 @@ pub enum FeatureFlag {
     /// Appends a branded end card to computer-use recordings.
     VideoRecordingEndCard,
 
+    /// Enables timestamped narration cues during cloud computer-use recordings.
+    ComputerUseNarration,
+
     /// Gates the Windows `gdigrab` recorder behind its own switch, on top of
     /// [`FeatureFlag::VideoRecording`]. Windows capture is newer and less proven than the
     /// macOS/Linux ffmpeg paths, so it rolls out and can be killed independently of them.
@@ -1081,6 +1084,7 @@ pub const DOGFOOD_FLAGS: &[FeatureFlag] = &[
     FeatureFlag::LocalComputerUse,
     FeatureFlag::VideoRecording,
     FeatureFlag::VideoRecordingEndCard,
+    FeatureFlag::ComputerUseNarration,
     FeatureFlag::WindowsVideoRecording,
     FeatureFlag::OzLaunchModal,
     // These are enabled via 100% experiment on prod warp-server,
@@ -1113,7 +1117,6 @@ pub const DOGFOOD_FLAGS: &[FeatureFlag] = &[
     FeatureFlag::StoredScreenshots,
     FeatureFlag::GitMirrorCache,
     FeatureFlag::AgentPromptSteering,
-    FeatureFlag::CwdScopedCloudSkills,
     FeatureFlag::SessionAgentMessages,
     FeatureFlag::SessionLifecycleEvents,
 ];
@@ -1132,6 +1135,7 @@ pub const RELEASE_FLAGS: &[FeatureFlag] = &[
     FeatureFlag::CrashReporting,
     FeatureFlag::PeriodicHandoffCheckpoints,
     FeatureFlag::FactorySkillReferences,
+    FeatureFlag::GitMirrorCache,
     FeatureFlag::VideoRecording,
     FeatureFlag::WindowsVideoRecording,
     FeatureFlag::ImeMarkedText,
@@ -1202,6 +1206,9 @@ impl FeatureFlag {
                 | Self::HandoffCloudCloud
                 | Self::HandoffLocalCloud
                 | Self::CloudAgentExecutionConfig
+                | Self::SessionAgentMessages
+                | Self::SessionLifecycleEvents
+                | Self::ComputerUseNarration
                 | Self::CloudAgentShellRespawn
                 | Self::CloudRunners
                 | Self::CloudAgentRunners

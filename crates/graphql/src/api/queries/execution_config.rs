@@ -9,6 +9,7 @@ use crate::request_context::RequestContext;
 #[derive(cynic::QueryVariables, Debug)]
 pub struct ExecutionBootstrapVariables {
     pub execution_id: cynic::Id,
+    pub supports_assignment_commands: bool,
     pub supports_deferred_repositories: bool,
     pub supports_session_agent_messages: bool,
     pub supports_session_lifecycle_events: bool,
@@ -27,14 +28,21 @@ pub struct ExecutionBootstrap {
 }
 
 impl ExecutionBootstrap {
+    /// Builds the query. `supports_factory_skill_references` selects a field that servers released
+    /// before it reject.
     pub fn build_with_capabilities(
         variables: ExecutionBootstrapVariables,
+        supports_factory_skill_references: bool,
     ) -> Result<cynic::Operation<Self, ExecutionBootstrapVariables>, cynic::OperationBuildError>
     {
+        let supports_assignment_commands = variables.supports_assignment_commands;
         let supports_deferred_repositories = variables.supports_deferred_repositories;
         let supports_session_agent_messages = variables.supports_session_agent_messages;
         let supports_session_lifecycle_events = variables.supports_session_lifecycle_events;
         let mut builder = cynic::OperationBuilder::query().with_variables(variables);
+        if supports_assignment_commands {
+            builder = builder.with_feature_enabled("assignment_commands");
+        }
         if supports_deferred_repositories {
             builder = builder.with_feature_enabled("deferred_repositories");
         }
@@ -43,6 +51,9 @@ impl ExecutionBootstrap {
         }
         if supports_session_lifecycle_events {
             builder = builder.with_feature_enabled("session_lifecycle_events");
+        }
+        if supports_factory_skill_references {
+            builder = builder.with_feature_enabled("factory_skill_references");
         }
         builder.build()
     }
@@ -70,7 +81,7 @@ pub struct BootstrapTaskOutput {
 #[derive(cynic::QueryFragment, Debug)]
 #[cynic(graphql_type = "Task", variables = "ExecutionBootstrapVariables")]
 pub struct BootstrapTask {
-    #[arguments(executionId: $execution_id, supportsDeferredRepositories: $supports_deferred_repositories, supportsAgentHooks: true, supportsDeferredAgentHooks: $supports_deferred_repositories, supportsSessionAgentMessages: $supports_session_agent_messages, supportsSessionLifecycleEvents: $supports_session_lifecycle_events)]
+    #[arguments(executionId: $execution_id, supportsAssignmentCommands: $supports_assignment_commands, supportsDeferredRepositories: $supports_deferred_repositories, supportsAgentHooks: true, supportsDeferredAgentHooks: $supports_deferred_repositories, supportsSessionAgentMessages: $supports_session_agent_messages, supportsSessionLifecycleEvents: $supports_session_lifecycle_events)]
     pub execution_config: ExecutionConfiguration,
     pub attachments: Vec<TaskAttachment>,
 }
@@ -93,6 +104,8 @@ pub struct ExecutionConfiguration {
     pub mcp_servers_json: String,
     pub skills: Vec<ExecutionSkillSpec>,
     pub factory_skill_dirs: Vec<String>,
+    #[cynic(feature = "factory_skill_references")]
+    pub factory_skill_references: Option<Vec<FactoryImportedSkillReference>>,
     pub factory_branch: Option<FactoryBranchExecutionConfig>,
     pub computer_use_enabled: bool,
     pub computer_use_model_id: Option<String>,
@@ -101,6 +114,8 @@ pub struct ExecutionConfiguration {
     #[cynic(feature = "deferred_repositories")]
     pub deferred_repositories: Option<Vec<ExecutionRepository>>,
     pub setup_commands: Vec<String>,
+    #[cynic(feature = "assignment_commands")]
+    pub assignment_commands: Option<Vec<String>>,
     pub providers: Option<CloudProviderClientConfigs>,
     pub session_sharing_acls: Vec<SessionSharingAclSpec>,
     pub skip_initial_turn: bool,
@@ -164,6 +179,35 @@ pub struct ExecutionSkillSpec {
 #[derive(cynic::QueryFragment, Clone, Debug)]
 pub struct FactoryBranchExecutionConfig {
     pub source_sha: String,
+}
+
+#[derive(cynic::QueryFragment, Clone, Debug)]
+pub struct FactoryImportedSkillReference {
+    pub import_file: String,
+    pub forge: CodeForge,
+    pub owner: String,
+    pub repo: String,
+    pub commit_sha: String,
+    pub requested_ref: Option<String>,
+    pub include: Vec<FactorySkillSelector>,
+    pub exclude: Vec<FactorySkillSelector>,
+}
+
+#[derive(cynic::QueryFragment, Clone, Debug)]
+pub struct FactorySkillSelector {
+    pub kind: FactorySkillSelectorKind,
+    pub value: String,
+    pub label: String,
+}
+
+#[derive(cynic::Enum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FactorySkillSelectorKind {
+    #[cynic(rename = "PATH")]
+    Path,
+    #[cynic(rename = "PATH_GLOB")]
+    PathGlob,
+    #[cynic(fallback)]
+    Unknown,
 }
 
 #[derive(cynic::Enum, Clone, Copy, Debug, PartialEq, Eq)]

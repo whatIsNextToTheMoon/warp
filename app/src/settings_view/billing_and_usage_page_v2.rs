@@ -561,7 +561,11 @@ impl BillingAndUsagePageV2View {
             }
             UserWorkspacesEvent::PurchaseAddonCreditsRejected(err) => {
                 self.addon_credits.purchase_loading = false;
-                self.show_toast(&err.to_string(), ToastFlavor::Error, ctx);
+                self.show_toast(
+                    &crate::i18n::ui_text(&err.to_string()),
+                    ToastFlavor::Error,
+                    ctx,
+                );
             }
             _ => {}
         }
@@ -1309,7 +1313,10 @@ impl BillingAndUsagePageV2View {
         let purchase_disabled = self.addon_credits.purchase_loading
             || would_exceed
             || delinquent
-            || auto_reload_enabled;
+            || auto_reload_enabled
+            || selected_credit_option
+                .and_then(AddonCreditsOption::purchasable_usage_cents)
+                .is_none();
         let auto_reload_switch_disabled = !has_admin_permissions
             || delinquent
             || (!auto_reload_enabled && selected_credit_option.is_none());
@@ -1458,9 +1465,7 @@ impl BillingAndUsagePageV2View {
                 FormattedTextElement::new(
                     FormattedText::new([FormattedTextLine::Line(vec![
                         FormattedTextFragment::hyperlink(link_text, url),
-                        FormattedTextFragment::plain_text(crate::i18n::ui_str(
-                            upgrade_suffix,
-                        )),
+                        FormattedTextFragment::plain_text(crate::i18n::ui_str(upgrade_suffix)),
                     ])]),
                     appearance.ui_font_size(),
                     appearance.ui_font_family(),
@@ -1801,10 +1806,8 @@ impl BillingAndUsagePageV2View {
                 ..Default::default()
             })
             .build()
-            .on_click(move |ctx, _, _| {
-                ctx.dispatch_typed_action(BillingAndUsagePageAction::PurchaseAddonCredits {
-                    team_uid,
-                });
+            .on_click(|ctx, _, _| {
+                ctx.dispatch_typed_action(BillingAndUsagePageAction::PurchaseUsage);
             });
         if state.purchase_disabled {
             purchase_button = purchase_button.disable();
@@ -2355,17 +2358,16 @@ impl TypedActionView for BillingAndUsagePageV2View {
                 });
                 ctx.notify();
             }
-            BillingAndUsagePageAction::PurchaseAddonCredits { team_uid } => {
-                if let Some(opt) = self
+            BillingAndUsagePageAction::PurchaseUsage => {
+                if let Some(usage_cents) = self
                     .addon_credits
                     .options
                     .get(self.addon_credits.selected_denomination)
+                    .and_then(AddonCreditsOption::purchasable_usage_cents)
                 {
-                    let credits = opt.credits;
-                    let purchase_team_uid = *team_uid;
                     self.addon_credits.purchase_loading = true;
                     UserWorkspaces::handle(ctx).update(ctx, |ws, ctx| {
-                        ws.purchase_addon_credits(purchase_team_uid, credits, ctx);
+                        ws.purchase_usage(usage_cents, ctx);
                     });
                     ctx.notify();
                 }

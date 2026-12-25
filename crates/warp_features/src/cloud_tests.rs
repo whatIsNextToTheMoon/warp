@@ -42,6 +42,15 @@ fn local_only_cannot_override_cloud_flags_but_keeps_terminal_features() {
     assert!(!FeatureFlag::ForceLogin.is_enabled());
     assert!(!FeatureFlag::CloudObjects.is_enabled());
     assert!(!FeatureFlag::ChatGPTSubscription.is_enabled());
+    for flag in [
+        FeatureFlag::CwdScopedCloudSkills,
+        FeatureFlag::SessionAgentMessages,
+        FeatureFlag::SessionLifecycleEvents,
+        FeatureFlag::ComputerUseNarration,
+    ] {
+        let _enabled = flag.override_enabled(true);
+        assert!(!flag.is_enabled(), "{flag:?}");
+    }
     assert!(FeatureFlag::KittyImages.is_enabled());
     assert!(FeatureFlag::AgentMode.is_enabled());
 }

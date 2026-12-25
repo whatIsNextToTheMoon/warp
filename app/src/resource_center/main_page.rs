@@ -4,7 +4,7 @@ use warp_core::ui::appearance::Appearance;
 use warp_features::FeatureFlag;
 use warpui::elements::{
     Align, ClippedScrollStateHandle, ClippedScrollable, Container, Element, Empty, Fill, Flex,
-    Hoverable, Icon, MainAxisSize, MouseStateHandle, ParentElement, Shrinkable,
+    Hoverable, MainAxisSize, MouseStateHandle, ParentElement, Shrinkable,
 };
 use warpui::platform::Cursor;
 use warpui::presenter::ChildView;
@@ -17,7 +17,7 @@ use warpui::{
 use super::section_views::feature_section::FeatureSectionEvent;
 use super::section_views::{
     BUTTON_PADDING, DETAIL_FONT_SIZE, FOOTER_ICON_SIZE, SCROLLBAR_OFFSET, SCROLLBAR_WIDTH,
-    SECTION_SPACING, SECTION_SPACING_BOTTOM, SectionViewHandle,
+    SECTION_SPACING, SectionViewHandle,
 };
 use super::sections::sections;
 use super::{

@@ -1335,6 +1335,7 @@ impl Input {
             | SlashCommandKind::Voice
             | SlashCommandKind::NaturalLanguageDetection
             | SlashCommandKind::Theme
+            | SlashCommandKind::Iap
             | SlashCommandKind::VimMode
             | SlashCommandKind::Exit
             | SlashCommandKind::Logout

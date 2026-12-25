@@ -212,7 +212,12 @@ use ::settings::{Setting, ToggleableSetting};
 use ai_types::AIConversationId;
 #[cfg(not(target_family = "wasm"))]
 use ai_types::AmbientAgentTaskId;
-#[cfg(feature = "local_tty")]
+#[cfg(any(
+    feature = "local_tty",
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "windows"
+))]
 use anyhow::Context;
 use anyhow::{Result, anyhow};
 use appearance::AppearanceManager;
@@ -826,7 +831,28 @@ pub fn run() -> Result<()> {
         match command {
             warp_cli::Command::Worker(worker) => return run_worker_command(worker),
             #[cfg(target_os = "linux")]
-            warp_cli::Command::Attach { list, session } => return local_attach::run(*list, *session),
+            warp_cli::Command::Attach { list, session } => {
+                return local_attach::run(*list, *session);
+            }
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+            warp_cli::Command::PublishVerifiedCommit {
+                message_file,
+                base,
+                merge_pr,
+                rewrite_stack,
+                allow_reauthor,
+            } => {
+                if let Some(plan) = rewrite_stack {
+                    return ai::agent_sdk::verified_commit::rewrite_stack(plan, *allow_reauthor);
+                }
+                return ai::agent_sdk::verified_commit::run(
+                    message_file
+                        .as_deref()
+                        .context("Missing commit message file")?,
+                    base.as_deref(),
+                    *merge_pr,
+                );
+            }
             warp_cli::Command::Completions { shell } => {
                 return warp_cli::completions::generate_to_stdout(*shell);
             }
@@ -1015,6 +1041,7 @@ fn run_computer_use_mcp(args: &warp_cli::computer_use_mcp::ComputerUseMcpArgs) -
         key_dialect,
         settle_delay: std::time::Duration::from_millis(args.settle_ms),
         recording,
+        narration_enabled: FeatureFlag::ComputerUseNarration.is_enabled(),
         recording_end_card: FeatureFlag::VideoRecordingEndCard.is_enabled(),
         screenshots: run.map(|(cli, run_id)| ScreenshotDestination { cli, run_id }),
     })

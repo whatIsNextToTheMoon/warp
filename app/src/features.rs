@@ -371,6 +371,8 @@ fn enabled_features() -> HashSet<FeatureFlag> {
         FeatureFlag::BackgroundComputerUse,
         #[cfg(feature = "computer_use_mcp")]
         FeatureFlag::ComputerUseMcp,
+        #[cfg(feature = "computer_use_narration")]
+        FeatureFlag::ComputerUseNarration,
         #[cfg(feature = "local_claude_codex_child_harnesses")]
         FeatureFlag::LocalClaudeCodexChildHarnesses,
         #[cfg(feature = "team_api_keys")]
@@ -413,6 +415,8 @@ fn enabled_features() -> HashSet<FeatureFlag> {
         FeatureFlag::AsyncFind,
         #[cfg(feature = "list_skills")]
         FeatureFlag::ListSkills,
+        #[cfg(feature = "cwd_scoped_cloud_skills")]
+        FeatureFlag::CwdScopedCloudSkills,
         #[cfg(feature = "ask_user_question")]
         FeatureFlag::AskUserQuestion,
         #[cfg(feature = "lsp_as_a_tool")]
@@ -557,3 +561,7 @@ fn enabled_features() -> HashSet<FeatureFlag> {
 
     flags
 }
+
+#[cfg(test)]
+#[path = "features_tests.rs"]
+mod tests;

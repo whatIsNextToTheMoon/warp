@@ -8,7 +8,7 @@ use warp::tui_export::{
     AIActionStatus, AIAgentAction, AIAgentActionResultType, AIAgentActionType,
     AskUserQuestionResult, FileGlobV2Result, GrepResult, RequestCommandOutputResult,
     RunAgentsAgentOutcomeKind, RunAgentsResult, SearchCodebaseFailureReason, SearchCodebaseResult,
-    StopRecordingResult, SuggestNewConversationResult, mcp_server_name_for_id,
+    StopRecordingResult, SuggestNewConversationResult, mcp_server_name_for_id, ui_str,
 };
 use warp_core::command::ExitCode;
 use warpui_core::AppContext;
@@ -506,6 +506,7 @@ fn label_for_action(
             State::Failed => "Recording failed to start".to_owned(),
             State::Cancelled => "Start recording cancelled".to_owned(),
         },
+        AIAgentActionType::Narrate { .. } => summary_label(&ui_str("Narration cue"), state),
         AIAgentActionType::StopRecording { .. } => match state {
             State::Pending | State::Blocked => "Stop recording".to_owned(),
             State::Constructing | State::Running => "Stopping recording…".to_owned(),
@@ -685,10 +686,10 @@ fn file_glob_label(
 fn summary_label(summary: &str, state: State) -> String {
     let summary = single_line(summary);
     match state {
-        State::Constructing => "Preparing computer use…".to_owned(),
+        State::Constructing => ui_str("Preparing computer use…"),
         State::Pending | State::Blocked | State::Running | State::Succeeded => summary,
-        State::Failed => format!("{summary} — failed"),
-        State::Cancelled => format!("{summary} — cancelled"),
+        State::Failed => ui_str("{summary} — failed").replace("{summary}", &summary),
+        State::Cancelled => ui_str("{summary} — cancelled").replace("{summary}", &summary),
     }
 }
 

@@ -194,7 +194,7 @@ pub fn is_chinese_locale() -> bool {
 ///
 /// When missing translation collection is enabled (`WARP_I18N_COLLECT_MISSES=1`), this also lets
 /// the collector observe and record misses for these strings.
-pub(crate) fn ui_str(text: &'static str) -> String {
+pub fn ui_str(text: &'static str) -> String {
     warpui::i18n::translate(text)
         .map(|t| t.into_owned())
         .unwrap_or_else(|| text.to_string())
@@ -213,12 +213,53 @@ pub(crate) fn ui_text(text: &str) -> String {
 
 fn translate_status_message(text: &str) -> Option<String> {
     let map = zh_cn_map();
+    if let Some(message) = text.strip_prefix("Assignment commands failed: ") {
+        return translate_assignment_failure(message);
+    }
+    if let Some(status) = text
+        .strip_suffix(" minutes. Check that the sandbox can reach your model provider, then retry.")
+    {
+        let (harness, minutes) = status.split_once(" did not make progress for ")?;
+        if !matches!(
+            harness,
+            "Warp Agent"
+                | "Claude Code"
+                | "OpenCode"
+                | "Gemini CLI"
+                | "Codex"
+                | "Pi"
+                | "Antigravity"
+        ) || minutes.parse::<u64>().is_err()
+        {
+            return None;
+        }
+        let template = "{harness} did not make progress for {minutes} minutes. Check that the sandbox can reach your model provider, then retry.";
+        return Some(
+            map.get(template)?
+                .replace("{harness}", harness)
+                .replace("{minutes}", minutes),
+        );
+    }
     for (template, marker) in [
         (
             "Please log in again with `{command}` to continue.",
             "{command}",
         ),
         ("Authentication failed: {detail}", "{detail}"),
+        ("Failed to read secret from: {detail}", "{detail}"),
+        (
+            "Failed to fetch task git credentials ({detail})",
+            "{detail}",
+        ),
+        ("The recording could not be finalized: {detail}", "{detail}"),
+        (
+            "The shell exited during assignment command `{command}`, so the run could not continue.",
+            "{command}",
+        ),
+        (
+            "Failed to run assignment command {detail}\n\nCheck your assignment commands.",
+            "{detail}",
+        ),
         (
             "For more information, check Warp logs at {detail}",
             "{detail}",
@@ -293,6 +334,50 @@ fn translate_status_message(text: &str) -> Option<String> {
             .map(|translated| format!("{translated}（{reason}）"));
     }
     None
+}
+
+fn translate_assignment_failure(message: &str) -> Option<String> {
+    let map = zh_cn_map();
+    if let Some(detail) = message.strip_prefix("Failed to run assignment command: ") {
+        let failure = detail.strip_suffix(". Check your assignment commands.");
+        let detail = failure.unwrap_or(detail);
+        let output = detail.split_once("\nCommand output:\n");
+        let command = output.map_or(detail, |(command, _)| command);
+        let mut result = map
+            .get("Failed to run assignment command: {detail}")?
+            .replace("{detail}", command);
+        if let Some((_, output)) = output {
+            result.push_str(map.get("\nCommand output:\n")?);
+            result.push_str(output);
+        }
+        if failure.is_some() {
+            result.push('\n');
+            result.push_str(map.get("Check your assignment commands.")?);
+        }
+        return Some(result);
+    }
+    let (index, rest) = message
+        .strip_prefix("Assignment command #")?
+        .split_once(" timed out after ")?;
+    let (seconds, rest) = rest.split_once("s while ")?;
+    let (phase, command) = rest.strip_suffix('`')?.split_once(": `")?;
+    index.parse::<u64>().ok()?;
+    seconds.parse::<u64>().ok()?;
+    if !matches!(
+        phase,
+        "waiting for command to complete" | "resetting the working directory after the command"
+    ) {
+        return None;
+    }
+    let template =
+        "Assignment command #{index} timed out after {seconds}s while {phase}: `{command}`";
+    Some(
+        map.get(template)?
+            .replace("{index}", index)
+            .replace("{seconds}", seconds)
+            .replace("{phase}", map.get(phase)?)
+            .replace("{command}", command),
+    )
 }
 
 fn normalize_whitespace(s: &str) -> String {

@@ -221,11 +221,16 @@ pub fn classify_driver_error(error: &AgentDriverError) -> (AgentTaskState, TaskS
         ),
         AgentDriverError::SetupCommandFailed {
             command, output, ..
+        }
+        | AgentDriverError::AssignmentCommandFailed {
+            command, output, ..
         } => (
             AgentTaskState::Failed,
             setup_command_status_update(error, command, output.as_deref()),
         ),
-        AgentDriverError::SetupCommandTimedOut { .. } => (
+        AgentDriverError::SetupCommandTimedOut { .. }
+        | AgentDriverError::AssignmentCommandTimedOut { .. }
+        | AgentDriverError::AssignmentCommandExitedShell { .. } => (
             AgentTaskState::Failed,
             TaskStatusUpdate::with_error_code(
                 error.to_string(),
@@ -475,6 +480,14 @@ pub fn classify_driver_error(error: &AgentDriverError) -> (AgentTaskState, TaskS
             )
         }
 
+        AgentDriverError::AcpTurnTimedOut { .. } => (
+            AgentTaskState::Error,
+            TaskStatusUpdate::with_error_code(
+                error.to_string(),
+                PlatformErrorCode::AgentStreamFailure,
+            ),
+        ),
+
         // The harness didn't respond to any graceful exit attempt and had to
         // be forcibly killed. This is a Warp/CLI interaction gap rather than
         // something the user misconfigured, but the run's own outcome was
@@ -504,7 +517,13 @@ pub(super) fn setup_command_status_update(
     command: &str,
     output: Option<&str>,
 ) -> TaskStatusUpdate {
-    let plain_text = format!("{error}. Check your repository URLs and setup commands.");
+    let (kind, guidance) = match error {
+        AgentDriverError::AssignmentCommandFailed { .. } => {
+            ("assignment", "Check your assignment commands.")
+        }
+        _ => ("setup", "Check your repository URLs and setup commands."),
+    };
+    let plain_text = format!("{error}. {guidance}");
     let mut update = TaskStatusUpdate::with_error_code(
         plain_text.clone(),
         PlatformErrorCode::EnvironmentSetupFailed,
@@ -513,7 +532,7 @@ pub(super) fn setup_command_status_update(
     if let Some(output) = output {
         // Indentation keeps arbitrary backticks in the output from closing a fenced code block.
         let markdown = format!(
-            "Failed to run setup command {}:\n\n    {}\n\nCheck your repository URLs and setup commands.",
+            "Failed to run {kind} command {}:\n\n    {}\n\n{guidance}",
             markdown_code_span(command),
             output.replace('\n', "\n    "),
         );

@@ -4000,7 +4000,7 @@ impl NaturalLanguageDetectionWidget {
                         )),
                         FormattedTextFragment::hyperlink(
                             crate::i18n::ui_str("Let us know"),
-                            "https://warpdotdev.typeform.com/to/offrTIpq",
+                            "https://form.typeform.com/to/offrTIpq",
                         ),
                     ]
                 });
@@ -4059,7 +4059,7 @@ impl NaturalLanguageDetectionWidget {
                     )),
                     FormattedTextFragment::hyperlink(
                         crate::i18n::ui_str("Let us know"),
-                        "https://warpdotdev.typeform.com/to/offrTIpq",
+                        "https://form.typeform.com/to/offrTIpq",
                     ),
                 ]
             });

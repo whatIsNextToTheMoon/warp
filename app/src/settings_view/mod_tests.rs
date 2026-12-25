@@ -133,7 +133,6 @@ const ALL_SECTIONS: &[SettingsSection] = &[
     SettingsSection::Features,
     SettingsSection::Keybindings,
     SettingsSection::Privacy,
-    SettingsSection::Referrals,
     SettingsSection::Scripting,
     SettingsSection::SharedBlocks,
     SettingsSection::Teams,
@@ -167,7 +166,6 @@ fn all_sections_list_is_exhaustive() {
             | SettingsSection::Features
             | SettingsSection::Keybindings
             | SettingsSection::Privacy
-            | SettingsSection::Referrals
             | SettingsSection::Scripting
             | SettingsSection::SharedBlocks
             | SettingsSection::Teams
@@ -289,6 +287,10 @@ fn from_slug_accepts_legacy_spellings() {
     assert_eq!(
         SettingsSection::from_slug("Oz Cloud API Keys"),
         Some(SettingsSection::WarpCloudAgentAPIKeys)
+    );
+    assert_eq!(
+        SettingsSection::from_slug("Referrals"),
+        Some(SettingsSection::Account)
     );
 }
 
@@ -1189,6 +1191,10 @@ fn local_only_navigation_keeps_cli_agents_and_editor() {
 #[test]
 fn local_only_cloud_deep_links_fall_back_to_appearance() {
     let _cloud = warp_core::cloud::disable_for_test();
+    assert_eq!(
+        SettingsSection::from_slug("Referrals").map(SettingsSection::available_section),
+        Some(SettingsSection::Appearance)
+    );
     assert_eq!(
         SettingsSection::Account.available_section(),
         SettingsSection::Appearance
