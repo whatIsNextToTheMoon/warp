@@ -20504,14 +20504,21 @@ impl Workspace {
             );
         }
 
-        // Collapsed groups draw their divider on the header instead. When the
-        // group is colored, back the whole container with the group color at the
-        // same idle opacity a member tab uses, so the member tabs blend into the
-        // container and the group reads as one colored block.
+        // Give the whole group a continuous outline so membership remains clear
+        // even when the group has no custom color or the tab bar is crowded.
         let mut container = Container::new(row.finish());
+        let mut group_border = Border::all(1.);
         if let Some(color) = group_color {
-            container = container.with_background(coloru_with_opacity(color, 20));
+            container = container.with_background(coloru_with_opacity(color, 28));
+            group_border = group_border.with_border_color(coloru_with_opacity(color, 60).into());
+        } else {
+            container = container.with_background(
+                internal_colors::fg_overlay_1(appearance.theme()).into(),
+            );
+            group_border = group_border
+                .with_border_fill(internal_colors::fg_overlay_3(appearance.theme()));
         }
+        container = container.with_border(group_border);
         let container = container.finish();
         // While dragging, back the floating chip with an opaque color so it
         // doesn't render translucently like the resting group background.
