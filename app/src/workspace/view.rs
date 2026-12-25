@@ -20513,7 +20513,7 @@ impl Workspace {
             group_border = group_border.with_border_color(coloru_with_opacity(color, 60).into());
         } else {
             container = container.with_background(
-                internal_colors::fg_overlay_1(appearance.theme()).into(),
+                internal_colors::fg_overlay_1(appearance.theme()),
             );
             group_border = group_border
                 .with_border_fill(internal_colors::fg_overlay_3(appearance.theme()));
