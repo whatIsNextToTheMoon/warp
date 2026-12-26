@@ -9,7 +9,7 @@ use mio::Interest;
 use parking_lot::Mutex;
 use signal_hook_mio::v1_0::Signals;
 use warp_cli::TerminalServerArgs;
-use warp_errors::report_error;
+use warp_errors::{ReportErrorLogMode, report_error};
 
 use super::{RECV_SOCKET_FILENO, SEND_SOCKET_FILENO, api, logging, protocol};
 use crate::event::ObservedExitStatus;
@@ -362,21 +362,32 @@ impl EventLoop {
                 }
                 api::Message::SpawnShellResponse { .. } => {
                     report_error!(
-                        "Terminal server received unexpected SpawnShellResponse message!"
+                        "Terminal server received unexpected SpawnShellResponse message!",
+                        ReportErrorLogMode::OncePerRun
                     );
                 }
                 api::Message::KillChildResponse { .. } => {
-                    report_error!("Terminal server received unexpected KillChildResponse message!");
+                    report_error!(
+                        "Terminal server received unexpected KillChildResponse message!",
+                        ReportErrorLogMode::OncePerRun
+                    );
                 }
                 api::Message::ShutdownResponse => {
-                    report_error!("Terminal server received unexpected ShutdownResponse message!");
+                    report_error!(
+                        "Terminal server received unexpected ShutdownResponse message!",
+                        ReportErrorLogMode::OncePerRun
+                    );
                 }
                 api::Message::WriteLogRequest { .. } => {
-                    report_error!("Terminal server received unexpected WriteLogRequest message!");
+                    report_error!(
+                        "Terminal server received unexpected WriteLogRequest message!",
+                        ReportErrorLogMode::OncePerRun
+                    );
                 }
                 api::Message::ChildrenTerminatedRequest { .. } => {
                     report_error!(
-                        "Terminal server received unexpected ChildrenTerminatedRequest message!"
+                        "Terminal server received unexpected ChildrenTerminatedRequest message!",
+                        ReportErrorLogMode::OncePerRun
                     );
                 }
             }

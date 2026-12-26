@@ -312,6 +312,19 @@ pub fn init_actions_from_parent_view<T: Action + Clone>(
             flags::AUTO_QUERY_GITHUB,
         ),
         ToggleSettingActionPair::new(
+            "local shell prewarming",
+            builder(SettingsAction::FeaturesPageToggle(
+                FeaturesPageAction::TogglePrewarmShell,
+            )),
+            context,
+            flags::PREWARM_SHELL_CONTEXT_FLAG,
+        )
+        .is_supported_on_current_platform(
+            TerminalSettings::as_ref(app)
+                .prewarm_shell
+                .is_supported_on_current_platform(),
+        ),
+        ToggleSettingActionPair::new(
             "audible terminal bell",
             builder(SettingsAction::FeaturesPageToggle(
                 FeaturesPageAction::ToggleUseAudibleBell,
@@ -2380,9 +2393,7 @@ impl TypedActionView for FeaturesPageView {
             }
             TogglePrewarmShell => {
                 TerminalSettings::handle(ctx).update(ctx, |terminal_settings, ctx| {
-                    report_if_error!(
-                        terminal_settings.prewarm_shell.toggle_and_save_value(ctx)
-                    );
+                    report_if_error!(terminal_settings.prewarm_shell.toggle_and_save_value(ctx));
                 });
             }
         }

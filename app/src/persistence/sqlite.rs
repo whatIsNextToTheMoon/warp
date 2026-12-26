@@ -755,17 +755,13 @@ fn start_writer(conn: SqliteConnection, database_path: PathBuf) -> Result<Writer
                                 log::info!("Ignoring event as SQLite Writer is on pause");
                                 continue;
                             }
-                            // Skip re-writing an unchanged snapshot. The state is moved into
-                            // `last_app_state` afterwards, so this never clones.
-                            if last_app_state.as_ref() == Some(&app_state) {
-                                continue;
-                            }
-                            if let Err(err) = save_app_state(&mut current_conn, &app_state)
-                                .context("error saving app state")
-                            {
+                            if let Err(err) = save_app_state_if_changed(
+                                &mut current_conn,
+                                &mut last_app_state,
+                                app_state,
+                            ) {
                                 report_db_error("Model", err, &database_path);
                             }
-                            last_app_state = Some(app_state);
                         }
                         event => {
                             if paused {
@@ -781,6 +777,20 @@ fn start_writer(conn: SqliteConnection, database_path: PathBuf) -> Result<Writer
             }
         })?;
     Ok(WriterHandles { handle, sender: tx })
+}
+
+fn save_app_state_if_changed(
+    connection: &mut SqliteConnection,
+    last_app_state: &mut Option<AppState>,
+    app_state: AppState,
+) -> Result<()> {
+    if last_app_state.as_ref() == Some(&app_state) {
+        return Ok(());
+    }
+
+    save_app_state(connection, &app_state).context("error saving app state")?;
+    *last_app_state = Some(app_state);
+    Ok(())
 }
 
 /// Handles a single [`ModelEvent`] by dispatching to an event-specific function.

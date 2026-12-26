@@ -542,16 +542,28 @@ impl Server {
 
 fn status(id: EntityId, ctx: &AppContext) -> &'static str {
     let sessions = CLIAgentSessionsModel::as_ref(ctx);
-    match sessions.session(id).map(|session| &session.status) {
+    session_status(
+        sessions.session(id).map(|session| &session.status),
+        sessions.program_state(id),
+    )
+}
+
+fn session_status(
+    status: Option<&CLIAgentSessionStatus>,
+    program_state: Option<ProgramState>,
+) -> &'static str {
+    match status {
         Some(CLIAgentSessionStatus::Blocked { source, .. }) => match source {
             BlockedSource::QuestionAsked => "等待回答",
             BlockedSource::PermissionRequest => "等待审批",
             BlockedSource::NeedsInput => "等待输入",
         },
-        Some(_) if sessions.program_state(id) == Some(ProgramState::Idle) => "空闲",
         Some(CLIAgentSessionStatus::Success) => "完成",
         Some(CLIAgentSessionStatus::Failed { .. }) => "出错",
         Some(CLIAgentSessionStatus::Cancelled) => "已取消",
+        Some(CLIAgentSessionStatus::InProgress) if program_state == Some(ProgramState::Idle) => {
+            "空闲"
+        }
         Some(CLIAgentSessionStatus::InProgress) => "执行中",
         None => "运行中",
     }

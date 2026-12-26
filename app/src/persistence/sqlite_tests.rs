@@ -172,6 +172,44 @@ fn sqlite_read_restores_app_state_and_codebase_metadata() {
     assert_eq!(restored.codebase_indices[0].path, metadata.path);
 }
 
+#[test]
+fn failed_app_state_snapshot_remains_eligible_for_retry() {
+    let tempdir = tempfile::tempdir().expect("tempdir should be created");
+    let database_path = tempdir.path().join("warp.sqlite");
+    let mut conn = setup_database(&database_path).expect("database should initialize");
+    let app_state = AppState {
+        windows: vec![test_terminal_window_snapshot(false)],
+        active_window_index: Some(0),
+        block_lists: Default::default(),
+        running_mcp_servers: Default::default(),
+    };
+    let mut last_app_state = None;
+
+    conn.batch_execute("PRAGMA query_only = ON")
+        .expect("database should become read-only");
+    let failed_save =
+        super::save_app_state_if_changed(&mut conn, &mut last_app_state, app_state.clone());
+    assert!(failed_save.is_err());
+    assert!(last_app_state.is_none());
+
+    conn.batch_execute("PRAGMA query_only = OFF")
+        .expect("database should become writable");
+    super::save_app_state_if_changed(&mut conn, &mut last_app_state, app_state.clone())
+        .expect("the same snapshot should be retried");
+
+    assert_eq!(last_app_state, Some(app_state));
+    let restored = read_sqlite_data(&mut conn, None, PersistedDataScope::Full)
+        .expect("persisted data should load");
+    assert_eq!(
+        restored
+            .app_state
+            .expect("app state should have been persisted")
+            .windows
+            .len(),
+        1
+    );
+}
+
 /// Mirrors `init_db(&PersistenceScope::Tui)` in an isolated tempdir: the TUI
 /// database lives in a `tui/` subdirectory, runs the same migrations, and
 /// round-trips a write+read using the TUI's `PersistedDataScope`.

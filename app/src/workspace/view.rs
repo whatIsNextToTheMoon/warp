@@ -12879,6 +12879,10 @@ impl Workspace {
             hide_homepage,
             ctx,
         );
+        #[cfg(feature = "local_tty")]
+        if !hide_homepage {
+            self.prepare_prewarmed_shell(ctx);
+        }
         ctx.notify();
     }
 
@@ -12893,10 +12897,7 @@ impl Workspace {
     }
 
     #[cfg(feature = "local_tty")]
-    fn take_prewarmed_shell_into_new_tab(
-        &mut self,
-        ctx: &mut ViewContext<Self>,
-    ) -> bool {
+    fn take_prewarmed_shell_into_new_tab(&mut self, ctx: &mut ViewContext<Self>) -> bool {
         if !*TerminalSettings::as_ref(ctx).prewarm_shell || self.tabs.is_empty() {
             return false;
         }
@@ -23794,6 +23795,9 @@ impl Workspace {
         if *terminal_settings.use_audible_bell {
             context.set.insert(flags::USE_AUDIBLE_BELL_CONTEXT_FLAG);
         }
+        if *terminal_settings.prewarm_shell {
+            context.set.insert(flags::PREWARM_SHELL_CONTEXT_FLAG);
+        }
         if *terminal_settings.show_terminal_zero_state_block.value() {
             context
                 .set
@@ -24600,6 +24604,10 @@ impl TypedActionView for Workspace {
                     DefaultSessionModeBehavior::Ignore,
                     ctx,
                 );
+                #[cfg(feature = "local_tty")]
+                if !hide_homepage {
+                    self.prepare_prewarmed_shell(ctx);
+                }
                 ctx.notify();
             }
             AddTabWithShell { shell, source } => {

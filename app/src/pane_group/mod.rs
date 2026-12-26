@@ -3405,7 +3405,10 @@ impl PaneGroup {
             ctx,
         );
         let pane_id = pane_data.id();
-        if self.attach_child_pane_off_tree(Box::new(pane_data), ctx).is_some() {
+        if self
+            .attach_child_pane_off_tree(Box::new(pane_data), ctx)
+            .is_some()
+        {
             self.prewarmed_terminal_pane = Some(pane_id);
         }
     }

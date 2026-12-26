@@ -592,15 +592,6 @@ fn should_debug_ime_position() -> bool {
     std::env::var_os("WARP_DEBUG_IME_POSITION").is_some()
 }
 
-fn debug_ime_text_preview(text: &str) -> String {
-    const MAX_CHARS: usize = 32;
-    let mut preview: String = text.chars().take(MAX_CHARS).collect();
-    if text.chars().count() > MAX_CHARS {
-        preview.push('…');
-    }
-    preview
-}
-
 lazy_static! {
     // A set of commands that perform minimal work that we use as a baseline to measure the latency of blocks.
     // Note that while the empty command doesn't invoke pre-exec, it still does get a newline from
@@ -9156,7 +9147,7 @@ impl TerminalView {
 
         if should_debug_codex_alt_screen() {
             let (_, active_command, cli_agent) = self.active_command_codex_state(model, app);
-            log::warn!(
+            log::debug!(
                 "codex alt-screen {reason}: keep_blocklist={} display_mode={:?} transient_grace={} elapsed_ms={:?} active_command={:?} cli_agent={:?} {}",
                 should_keep_blocklist,
                 self.codex_alt_screen_display_mode,
@@ -9208,7 +9199,7 @@ impl TerminalView {
 
         if should_debug_codex_alt_screen() {
             let (_, active_command, cli_agent) = self.active_command_codex_state(model, ctx);
-            log::warn!(
+            log::debug!(
                 "codex alt-screen display update: reason={} old={:?} next={:?} stable_content={} footer_only={} transient_grace={} elapsed_ms={:?} active_command={:?} cli_agent={:?} {}",
                 reason,
                 self.codex_alt_screen_display_mode,
@@ -10227,7 +10218,7 @@ impl TerminalView {
         let route_to_pty = should_write_to_pty && !cli_agent_input_open;
 
         if should_debug_ime_flow() {
-            log::warn!(
+            log::debug!(
                 "terminal IME route check: route_to_pty={} should_write_to_pty={} cli_agent_input_open={} input_editor_focused={} view_id={:?}",
                 route_to_pty,
                 should_write_to_pty,
@@ -10269,7 +10260,7 @@ impl TerminalView {
         };
 
         if should_debug_ime_position() {
-            log::warn!(
+            log::debug!(
                 "terminal IME anchor decision: result={} ime_marked_text={} cli_agent_input_open={} ai_input_enabled={} input_editor_focused={} active_block_started={} has_pending_or_bootstrapped_session={} shared_session_executor={} view_id={:?}",
                 result,
                 ime_marked_text_enabled,
@@ -10300,11 +10291,10 @@ impl TerminalView {
     ) {
         if FeatureFlag::ImeMarkedText.is_enabled() {
             if should_debug_ime_flow() {
-                log::warn!(
-                    "terminal IME preedit route=terminal-model chars={} selected_range={:?} preview={:?}",
+                log::debug!(
+                    "terminal IME preedit route=terminal-model chars={} selected_range={:?}",
                     marked_text.chars().count(),
-                    selected_range,
-                    debug_ime_text_preview(marked_text)
+                    selected_range
                 );
             }
             if self
@@ -10320,12 +10310,11 @@ impl TerminalView {
 
         let route_to_pty = self.should_route_ime_to_pty(ctx);
         if should_debug_ime_flow() {
-            log::warn!(
-                "terminal IME preedit route={} chars={} selected_range={:?} preview={:?}",
+            log::debug!(
+                "terminal IME preedit route={} chars={} selected_range={:?}",
                 if route_to_pty { "pty" } else { "input-editor" },
                 marked_text.chars().count(),
-                selected_range,
-                debug_ime_text_preview(marked_text)
+                selected_range
             );
         }
 
@@ -10364,7 +10353,7 @@ impl TerminalView {
     fn clear_marked_text_on_terminal(&mut self, ctx: &mut ViewContext<Self>) {
         if FeatureFlag::ImeMarkedText.is_enabled() {
             if should_debug_ime_flow() {
-                log::warn!("terminal IME clear route=terminal-model");
+                log::debug!("terminal IME clear route=terminal-model");
             }
             if self.model.lock().clear_marked_text() {
                 ctx.report_active_cursor_position_update();
@@ -10375,7 +10364,7 @@ impl TerminalView {
 
         let route_to_pty = self.should_route_ime_to_pty(ctx);
         if should_debug_ime_flow() {
-            log::warn!(
+            log::debug!(
                 "terminal IME clear route={}",
                 if route_to_pty { "pty" } else { "input-editor" }
             );
@@ -10402,10 +10391,9 @@ impl TerminalView {
     fn ime_commit_on_terminal(&mut self, text: &str, ctx: &mut ViewContext<Self>) {
         if FeatureFlag::ImeMarkedText.is_enabled() {
             if should_debug_ime_flow() {
-                log::warn!(
-                    "terminal IME commit route=terminal-model chars={} preview={:?}",
-                    text.chars().count(),
-                    debug_ime_text_preview(text)
+                log::debug!(
+                    "terminal IME commit route=terminal-model chars={}",
+                    text.chars().count()
                 );
             }
             if self.model.lock().clear_marked_text() {
@@ -10418,11 +10406,10 @@ impl TerminalView {
 
         let route_to_pty = self.should_route_ime_to_pty(ctx);
         if should_debug_ime_flow() {
-            log::warn!(
-                "terminal IME commit route={} chars={} preview={:?}",
+            log::debug!(
+                "terminal IME commit route={} chars={}",
                 if route_to_pty { "pty" } else { "input-editor" },
-                text.chars().count(),
-                debug_ime_text_preview(text)
+                text.chars().count()
             );
         }
 
@@ -10569,10 +10556,9 @@ impl TerminalView {
     /// echoed to the pty to determine what is typeahead.
     fn report_possible_typeahead(&mut self, input: &str) {
         if should_debug_ime_flow() && input.chars().any(|ch| !ch.is_ascii()) {
-            log::warn!(
-                "terminal typeahead candidate contains non-ascii: chars={} preview={:?}",
-                input.chars().count(),
-                debug_ime_text_preview(input)
+            log::debug!(
+                "terminal typeahead candidate contains non-ascii: chars={}",
+                input.chars().count()
             );
         }
 
@@ -14368,7 +14354,7 @@ impl TerminalView {
                         if should_debug_codex_alt_screen() {
                             let (_, active_command, cli_agent) =
                                 self.active_command_codex_state(&model, ctx);
-                            log::warn!(
+                            log::debug!(
                                 "codex alt-screen mode swap: mode={} active_command={:?} cli_agent={:?} {}",
                                 match &mode {
                                     TerminalMode::AltScreen => "alt-screen",
@@ -30216,7 +30202,7 @@ impl View for TerminalView {
         let should_render_blocklist_for_empty_codex_alt_screen =
             self.should_keep_blocklist_for_codex_alt_screen(&model, app, "render");
         if should_debug_codex_alt_screen() && model.is_alt_screen_active() {
-            log::warn!(
+            log::debug!(
                 "codex alt-screen render state: alt_active={} keep_blocklist={} input_visible={} use_agent_footer={} cli_footer_has_agent={} display_mode={:?}",
                 is_alt_screen_active,
                 should_render_blocklist_for_empty_codex_alt_screen,
@@ -30972,7 +30958,7 @@ impl View for TerminalView {
                 let cursor_id = position_id_for_cursor(input.editor().id());
                 if let Some(position) = ctx.element_position_by_id(&cursor_id) {
                     if should_debug_ime_position() {
-                        log::warn!(
+                        log::debug!(
                             "terminal IME active cursor source=input-editor cursor_id={} rect=({:.1},{:.1},{:.1},{:.1}) font_size={:.1}",
                             cursor_id,
                             position.origin_x(),
@@ -30987,7 +30973,7 @@ impl View for TerminalView {
                         font_size,
                     });
                 } else if should_debug_ime_position() {
-                    log::warn!(
+                    log::debug!(
                         "terminal IME active cursor source=input-editor missing cursor_id={} input_focused={} alt_screen_active={} cli_input_open={} ai_input_enabled={} view_id={:?}",
                         cursor_id,
                         self.input_editor_focused(ctx),
@@ -30998,7 +30984,7 @@ impl View for TerminalView {
                     );
                 }
             } else if should_debug_ime_position() {
-                log::warn!("terminal IME active cursor source=input-editor missing input view");
+                log::debug!("terminal IME active cursor source=input-editor missing input view");
             }
         }
 
@@ -31006,7 +30992,7 @@ impl View for TerminalView {
         let position = ctx.element_position_by_id(&cursor_id);
         if should_debug_ime_position() {
             if let Some(position) = position {
-                log::warn!(
+                log::debug!(
                     "terminal IME active cursor source=terminal-grid cursor_id={} rect=({:.1},{:.1},{:.1},{:.1}) font_size={:.1}",
                     cursor_id,
                     position.origin_x(),
@@ -31016,7 +31002,7 @@ impl View for TerminalView {
                     font_size
                 );
             } else {
-                log::warn!(
+                log::debug!(
                     "terminal IME active cursor source=terminal-grid missing cursor_id={} input_focused={} alt_screen_active={} cli_input_open={} ai_input_enabled={} view_id={:?}",
                     cursor_id,
                     self.input_editor_focused(ctx),

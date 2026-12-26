@@ -3,9 +3,11 @@ use std::sync::{Arc, Weak};
 use std::time::Instant;
 
 use warp_terminal::model::BlockId;
+use warp_terminal::model::ansi::ProgramState;
 use warp_terminal::writeable_pty::LocalInputTarget;
 
-use super::{FrameReader, REVALIDATE_AFTER, Request, Size};
+use super::{FrameReader, REVALIDATE_AFTER, Request, Size, session_status};
+use crate::terminal::cli_agent_sessions::{BlockedSource, CLIAgentSessionStatus};
 
 const SIZE: Size = Size { cols: 42, rows: 23 };
 
@@ -64,4 +66,60 @@ fn local_attach_revocation_and_manager_shutdown_invalidate_readers_immediately()
     assert!(current.can_refresh(&poll, now));
     drop(manager);
     assert!(!current.can_refresh(&poll, now));
+}
+
+#[test]
+fn local_attach_keeps_cli_session_terminal_status_when_program_is_idle() {
+    assert_eq!(
+        session_status(
+            Some(&CLIAgentSessionStatus::Success),
+            Some(ProgramState::Idle)
+        ),
+        "完成"
+    );
+    assert_eq!(
+        session_status(
+            Some(&CLIAgentSessionStatus::Failed {
+                error_type: None,
+                message: None,
+            }),
+            Some(ProgramState::Idle)
+        ),
+        "出错"
+    );
+    assert_eq!(
+        session_status(
+            Some(&CLIAgentSessionStatus::Cancelled),
+            Some(ProgramState::Idle)
+        ),
+        "已取消"
+    );
+}
+
+#[test]
+fn local_attach_uses_program_idle_only_for_in_progress_cli_sessions() {
+    assert_eq!(
+        session_status(
+            Some(&CLIAgentSessionStatus::InProgress),
+            Some(ProgramState::Idle)
+        ),
+        "空闲"
+    );
+    assert_eq!(
+        session_status(
+            Some(&CLIAgentSessionStatus::InProgress),
+            Some(ProgramState::Working)
+        ),
+        "执行中"
+    );
+    assert_eq!(
+        session_status(
+            Some(&CLIAgentSessionStatus::Blocked {
+                message: None,
+                source: BlockedSource::QuestionAsked,
+            }),
+            Some(ProgramState::Idle)
+        ),
+        "等待回答"
+    );
 }
