@@ -40,11 +40,10 @@ impl SessionSettings {
 }
 
 impl NotificationSound<'_> {
-    /// GNOME plays notification sounds only when a banner is shown. Take ownership of the sound
-    /// even when muted, so the shell cannot play a second or delayed sound on unlock.
-    pub(crate) fn play_on_gnome(&self, ctx: &AppContext) -> bool {
+    /// Plays a sound directly for foreground notifications, which do not show a desktop banner.
+    pub(crate) fn play_on_gnome(&self, ctx: &AppContext) {
         if !is_gnome_session() {
-            return false;
+            return;
         }
         let name = self.name;
         let path = self.file.to_owned();
@@ -55,7 +54,6 @@ impl NotificationSound<'_> {
                 }
             }))
             .detach();
-        true
     }
 }
 

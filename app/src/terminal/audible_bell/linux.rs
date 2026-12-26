@@ -5,7 +5,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use anyhow::{bail, Context};
+use anyhow::{Context, bail};
 use x11rb::protocol::xproto::ConnectionExt;
 use x11rb::rust_connection::RustConnection;
 
@@ -90,17 +90,33 @@ impl AudibleBell {
             );
         };
 
+        let Ok(mut last) = self.last_fallback_bell_at.lock() else {
+            return Ok(());
+        };
         let now = Instant::now();
-        if let Ok(mut last) = self.last_fallback_bell_at.lock() {
-            if let Some(last_at) = *last {
-                if now.duration_since(last_at) < FALLBACK_BELL_MIN_INTERVAL {
-                    return Ok(());
-                }
-            }
-            *last = Some(now);
+        if last.is_some_and(|last_at| now.duration_since(last_at) < FALLBACK_BELL_MIN_INTERVAL) {
+            return Ok(());
         }
 
         self.reap_finished_fallback_helpers();
+        if self.spawn_fallback_helper(command)? {
+            *last = Some(Instant::now());
+        } else {
+            log::debug!(
+                "Skipping Linux audible bell fallback because the helper limit was reached"
+            );
+        }
+
+        Ok(())
+    }
+
+    fn spawn_fallback_helper(&self, command: FallbackBellCommand) -> anyhow::Result<bool> {
+        let Ok(mut helpers) = self.pending_fallback_helpers.lock() else {
+            return Ok(false);
+        };
+        if helpers.len() >= MAX_PENDING_FALLBACK_BELL_HELPERS {
+            return Ok(false);
+        }
 
         let helper = Command::new(command.program)
             .args(command.args)
@@ -110,9 +126,8 @@ impl AudibleBell {
             .spawn()
             .with_context(|| format!("Unable to spawn audible bell command {}", command.program))?;
 
-        self.track_fallback_helper(helper);
-
-        Ok(())
+        helpers.push(helper);
+        Ok(true)
     }
 
     /// Reaps fallback bell helpers that have already exited.
@@ -124,24 +139,6 @@ impl AudibleBell {
             return;
         };
         helpers.retain_mut(|helper| !matches!(helper.try_wait(), Ok(Some(_))));
-    }
-
-    /// Stores a freshly spawned helper, blocking once on the oldest entry if the
-    /// backlog is full so the number of live children stays bounded.
-    fn track_fallback_helper(&self, helper: Child) {
-        let Ok(mut helpers) = self.pending_fallback_helpers.lock() else {
-            // The mutex is poisoned; dropping the handle is the best we can do.
-            return;
-        };
-
-        if helpers.len() >= MAX_PENDING_FALLBACK_BELL_HELPERS {
-            // The oldest helper was spawned several bells ago, so it has almost
-            // certainly exited already and this returns immediately.
-            let mut oldest = helpers.remove(0);
-            let _ = oldest.wait();
-        }
-
-        helpers.push(helper);
     }
 }
 
@@ -204,7 +201,10 @@ mod tests {
             .stderr(Stdio::null())
             .spawn()
             .expect("should be able to spawn `true`");
-        bell.track_fallback_helper(helper);
+        bell.pending_fallback_helpers
+            .lock()
+            .expect("pending helper mutex should not be poisoned")
+            .push(helper);
 
         // `true` exits immediately; a later ring reaps it. Poll to keep the test
         // robust on a loaded machine.

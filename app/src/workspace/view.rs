@@ -16513,8 +16513,6 @@ impl Workspace {
                     let play_sound = settings.notifications.should_play_sound();
                     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
                     let sound = settings.notification_sound(notification.cli_category);
-                    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-                    let play_sound = play_sound && !sound.play_on_gnome(ctx);
                     let content = UserNotification::new_with_sound(
                         notification.title.to_string(),
                         notification.body.to_string(),
