@@ -363,30 +363,35 @@ impl EventLoop {
                 api::Message::SpawnShellResponse { .. } => {
                     report_error!(
                         "Terminal server received unexpected SpawnShellResponse message!",
+                        extra: {},
                         ReportErrorLogMode::OncePerRun
                     );
                 }
                 api::Message::KillChildResponse { .. } => {
                     report_error!(
                         "Terminal server received unexpected KillChildResponse message!",
+                        extra: {},
                         ReportErrorLogMode::OncePerRun
                     );
                 }
                 api::Message::ShutdownResponse => {
                     report_error!(
                         "Terminal server received unexpected ShutdownResponse message!",
+                        extra: {},
                         ReportErrorLogMode::OncePerRun
                     );
                 }
                 api::Message::WriteLogRequest { .. } => {
                     report_error!(
                         "Terminal server received unexpected WriteLogRequest message!",
+                        extra: {},
                         ReportErrorLogMode::OncePerRun
                     );
                 }
                 api::Message::ChildrenTerminatedRequest { .. } => {
                     report_error!(
                         "Terminal server received unexpected ChildrenTerminatedRequest message!",
+                        extra: {},
                         ReportErrorLogMode::OncePerRun
                     );
                 }
