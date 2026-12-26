@@ -376,7 +376,7 @@ use crate::tab::{
     PaneNameMenuTarget, SelectedTabColor, TAB_BAR_BORDER_HEIGHT, TAB_INDICATOR_HEIGHT,
     TAB_PIN_INDICATOR_ICON_SIZE, TAB_PIN_VANISH_THRESHOLD, TabBarState, TabComponent, TabData,
     TabShortcutModifierState, TabTelemetryAction, color_picker_menu_items, next_tab_color,
-    tab_position_id, uses_vertical_tabs,
+    tab_activate_binding_name, tab_position_id, uses_vertical_tabs,
 };
 use crate::tab_configs::action_sidecar::SidecarItemKind;
 use crate::tab_configs::remove_confirmation_dialog::{
@@ -3887,7 +3887,8 @@ impl Workspace {
             TabSettingsChangedEvent::ShowIndicatorsButton { .. }
             | TabSettingsChangedEvent::NewTabPlacement { .. }
             | TabSettingsChangedEvent::TabCloseButtonPosition { .. }
-            | TabSettingsChangedEvent::PreserveActiveTabColor { .. } => {
+            | TabSettingsChangedEvent::PreserveActiveTabColor { .. }
+            | TabSettingsChangedEvent::SkipGroupedTabsInNumberedShortcuts { .. } => {
                 self.sync_window_button_visibility(ctx);
                 ctx.notify();
             }
@@ -5534,6 +5535,27 @@ impl Workspace {
             .expect("Active tab index entry should exist")
     }
 
+    pub(crate) fn numbered_tab_indices(&self, app: &AppContext) -> Vec<usize> {
+        let skip_grouped_tabs = *TabSettings::as_ref(app).skip_grouped_tabs_in_numbered_shortcuts;
+        self.tabs
+            .iter()
+            .enumerate()
+            .filter_map(|(index, tab)| {
+                (!skip_grouped_tabs || tab.group_id.is_none()).then_some(index)
+            })
+            .collect()
+    }
+
+    pub(crate) fn tab_activation_binding_name(
+        &self,
+        tab_index: usize,
+        app: &AppContext,
+    ) -> Option<&'static str> {
+        let tab_indices = self.numbered_tab_indices(app);
+        let shortcut_index = tab_indices.iter().position(|index| *index == tab_index)?;
+        tab_activate_binding_name(shortcut_index, tab_indices.len())
+    }
+
     /// Attempts to get selected text from the focused pane.
     /// Returns None if there is no selection, multiple selections, or an empty selection.
     /// Supports code, notebook, AI document, and terminal panes.
@@ -5547,6 +5569,16 @@ impl Workspace {
     pub fn activate_tab(&mut self, index: usize, ctx: &mut ViewContext<Self>) {
         self.activate_tab_internal(index, ctx);
         ctx.notify();
+    }
+
+    fn activate_tab_by_number(&mut self, number: usize, ctx: &mut ViewContext<Self>) {
+        if let Some(index) = self
+            .numbered_tab_indices(ctx)
+            .get(number.saturating_sub(1))
+            .copied()
+        {
+            self.activate_tab(index, ctx);
+        }
     }
 
     /// This function is meant to be used by other actions to perform the logic to update the
@@ -12295,9 +12327,14 @@ impl Workspace {
     }
 
     pub fn activate_last_tab(&mut self, ctx: &mut ViewContext<Self>) {
-        if self.tabs.len() > 1 {
-            let target_index = self.tabs.len() - 1;
-            self.activate_tab(target_index, ctx);
+        if *TabSettings::as_ref(ctx).skip_grouped_tabs_in_numbered_shortcuts {
+            if let Some(target_index) = self.numbered_tab_indices(ctx).last().copied()
+                && target_index != self.active_tab_index
+            {
+                self.activate_tab(target_index, ctx);
+            }
+        } else if self.tabs.len() > 1 {
+            self.activate_tab(self.tabs.len() - 1, ctx);
         }
     }
 
@@ -20339,6 +20376,7 @@ impl Workspace {
                 TabBarHoverIndex::OverTab(idx) => *idx == tab_index,
                 TabBarHoverIndex::BeforeTab { .. } => false,
             });
+        let shortcut_hint_binding_name = self.tab_activation_binding_name(tab_index, ctx);
 
         TabComponent::new(
             tab_index,
@@ -20347,6 +20385,7 @@ impl Workspace {
             self.tab_rename_editor.clone(),
             close_button_position,
             is_drag_target,
+            shortcut_hint_binding_name,
             ctx,
         )
         .with_multi_tab_selection(self.is_tab_in_multi_tab_selection(tab_index))
@@ -20450,6 +20489,7 @@ impl Workspace {
                 let effective_color = tab.color();
                 // Highlight the member when a drag is hovering directly over it.
                 let is_drag_target = self.hovered_tab_index == Some(TabBarHoverIndex::OverTab(idx));
+                let shortcut_hint_binding_name = self.tab_activation_binding_name(idx, ctx);
                 let member = TabComponent::new(
                     idx,
                     tab_bar_state,
@@ -20457,6 +20497,7 @@ impl Workspace {
                     self.tab_rename_editor.clone(),
                     close_button_position,
                     is_drag_target,
+                    shortcut_hint_binding_name,
                     ctx,
                 )
                 .with_effective_color(effective_color)
@@ -20873,6 +20914,7 @@ impl Workspace {
             // so the chip overlay doesn't pollute the target window's
             // position cache (see `TabComponent::for_drag_ghost`).
             let effective_color = tab.color();
+            let shortcut_hint_binding_name = self.tab_activation_binding_name(tab_index, ctx);
             TabComponent::new(
                 tab_index,
                 tab_bar_state,
@@ -20880,6 +20922,7 @@ impl Workspace {
                 self.tab_rename_editor.clone(),
                 close_button_position,
                 false,
+                shortcut_hint_binding_name,
                 ctx,
             )
             .with_effective_color(effective_color)
@@ -23651,6 +23694,11 @@ impl Workspace {
         if *tab_settings.preserve_active_tab_color.value() {
             context.set.insert(flags::PRESERVE_ACTIVE_TAB_COLOR_FLAG);
         }
+        if *tab_settings.skip_grouped_tabs_in_numbered_shortcuts.value() {
+            context
+                .set
+                .insert(flags::SKIP_GROUPED_TABS_IN_NUMBERED_SHORTCUTS_FLAG);
+        }
         if *tab_settings
             .show_vertical_tab_panel_in_restored_windows
             .value()
@@ -24334,7 +24382,7 @@ impl TypedActionView for Workspace {
 
         match action {
             ActivateTab(index) => self.activate_tab(*index, ctx),
-            ActivateTabByNumber(num) => self.activate_tab(num.saturating_sub(1), ctx),
+            ActivateTabByNumber(num) => self.activate_tab_by_number(*num, ctx),
             SetTabShortcutModifierKey { key_code, pressed } => {
                 TabShortcutModifierState::handle(ctx).update(ctx, |state, ctx| {
                     state.set_key_held(*key_code, *pressed, ctx);

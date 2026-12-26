@@ -497,6 +497,16 @@ define_settings_group!(TabSettings, settings: [
         toml_path: "appearance.tabs.preserve_active_tab_color",
         description: "Whether to preserve the active tab's color when switching tabs.",
     },
+    skip_grouped_tabs_in_numbered_shortcuts: SkipGroupedTabsInNumberedShortcuts {
+        type: bool,
+        default: false,
+        supported_platforms: SupportedPlatforms::ALL,
+        sync_to_cloud: SyncToCloud::Globally(RespectUserSyncSetting::Yes),
+        surface: settings::SettingSurfaces::GUI,
+        private: false,
+        toml_path: "appearance.tabs.skip_grouped_tabs_in_numbered_shortcuts",
+        description: "Whether numbered tab shortcuts skip tabs in tab groups.",
+    },
     use_vertical_tabs: UseVerticalTabs {
         type: bool,
         default: false,

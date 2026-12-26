@@ -1160,6 +1160,7 @@ impl<'a> TabComponent<'a> {
         editor: ViewHandle<EditorView>,
         close_button_position: TabCloseButtonPosition,
         is_drag_target: bool,
+        shortcut_hint_binding_name: Option<&'static str>,
         ctx: &'a AppContext,
     ) -> Self {
         let appearance = Appearance::as_ref(ctx);
@@ -1185,7 +1186,7 @@ impl<'a> TabComponent<'a> {
             .is_terminal_pane_being_shared(ctx);
         let should_show_indicators = *TabSettings::as_ref(ctx).show_indicators.value();
         let shortcut_hint_label = if reveals_tab_shortcut_hints(ctx) {
-            tab_activate_binding_name(tab_index, tab_bar.tab_count)
+            shortcut_hint_binding_name
                 .and_then(|binding_name| keybinding_name_to_display_string(binding_name, ctx))
         } else {
             None

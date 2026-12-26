@@ -94,9 +94,10 @@ use crate::workspace::WorkspaceAction;
 use crate::workspace::header_toolbar_editor::HeaderToolbarInlineEditor;
 use crate::workspace::tab_settings::{
     DirectoryTabColor, HideTitleBarSearchBarInVerticalTabs, PreserveActiveTabColor,
-    ShowIndicatorsButton, ShowVerticalTabPanelInRestoredWindows, TabCloseButtonPosition,
-    TabSettings, TabSettingsChangedEvent, UseLatestUserPromptAsConversationTitleInTabNames,
-    UseVerticalTabs, WorkspaceDecorationVisibility, canonical_directory_key,
+    ShowIndicatorsButton, ShowVerticalTabPanelInRestoredWindows,
+    SkipGroupedTabsInNumberedShortcuts, TabCloseButtonPosition, TabSettings,
+    TabSettingsChangedEvent, UseLatestUserPromptAsConversationTitleInTabNames, UseVerticalTabs,
+    WorkspaceDecorationVisibility, canonical_directory_key,
 };
 
 const FONT_SIZE_INPUT_BOX_WIDTH: f32 = 80.;
@@ -424,6 +425,17 @@ pub fn init_actions_from_parent_view<T: Action + Clone>(
         flags::PRESERVE_ACTIVE_TAB_COLOR_FLAG,
     ));
 
+    if FeatureFlag::GroupedTabs.is_enabled() {
+        toggle_binding_pairs.push(ToggleSettingActionPair::new(
+            "skip grouped tabs in numbered shortcuts",
+            builder(SettingsAction::AppearancePageToggle(
+                AppearancePageAction::ToggleSkipGroupedTabsInNumberedShortcuts,
+            )),
+            context,
+            flags::SKIP_GROUPED_TABS_IN_NUMBERED_SHORTCUTS_FLAG,
+        ));
+    }
+
     toggle_binding_pairs.push(ToggleSettingActionPair::new(
         "custom padding in alt-screen",
         builder(SettingsAction::AppearancePageToggle(
@@ -495,6 +507,7 @@ pub enum AppearancePageAction {
     ToggleTabIndicators,
     ToggleShowCodeReviewButton,
     TogglePreserveActiveTabColor,
+    ToggleSkipGroupedTabsInNumberedShortcuts,
     ToggleVerticalTabs,
     ToggleShowVerticalTabPanelInRestoredWindows,
     ToggleHideTitleBarSearchBarInVerticalTabs,
@@ -690,6 +703,9 @@ impl TypedActionView for AppearanceSettingsPageView {
             ToggleTabIndicators => self.toggle_tab_indicators(ctx),
             ToggleShowCodeReviewButton => self.toggle_show_code_review_button(ctx),
             TogglePreserveActiveTabColor => self.toggle_preserve_active_tab_color(ctx),
+            ToggleSkipGroupedTabsInNumberedShortcuts => {
+                self.toggle_skip_grouped_tabs_in_numbered_shortcuts(ctx)
+            }
             ToggleVerticalTabs => self.toggle_vertical_tabs(ctx),
             ToggleShowVerticalTabPanelInRestoredWindows => {
                 self.toggle_show_vertical_tab_panel_in_restored_windows(ctx)
@@ -1546,6 +1562,12 @@ impl AppearanceSettingsPageView {
             tab_settings_widgets.push(Box::new(TabCloseButtonPositionWidget::default()));
         }
         tab_settings_widgets.push(Box::new(PreserveActiveTabColorWidget::default()));
+
+        if FeatureFlag::GroupedTabs.is_enabled() {
+            tab_settings_widgets.push(Box::new(
+                SkipGroupedTabsInNumberedShortcutsWidget::default(),
+            ));
+        }
 
         if FeatureFlag::VerticalTabs.is_enabled() {
             tab_settings_widgets.push(Box::new(VerticalTabsWidget::default()));
@@ -2623,6 +2645,16 @@ impl AppearanceSettingsPageView {
             TelemetryEvent::TogglePreserveActiveTabColor { enabled: new_value },
             ctx
         );
+    }
+
+    fn toggle_skip_grouped_tabs_in_numbered_shortcuts(&mut self, ctx: &mut ViewContext<Self>) {
+        TabSettings::handle(ctx).update(ctx, |settings, ctx| {
+            report_if_error!(
+                settings
+                    .skip_grouped_tabs_in_numbered_shortcuts
+                    .toggle_and_save_value(ctx)
+            );
+        });
     }
 
     fn toggle_vertical_tabs(&mut self, ctx: &mut ViewContext<Self>) {
@@ -5168,6 +5200,56 @@ impl SettingsWidget for PreserveActiveTabColorWidget {
 #[derive(Default)]
 struct VerticalTabsWidget {
     switch_state: SwitchStateHandle,
+}
+
+#[derive(Default)]
+struct SkipGroupedTabsInNumberedShortcutsWidget {
+    switch_state: SwitchStateHandle,
+}
+
+impl SettingsWidget for SkipGroupedTabsInNumberedShortcutsWidget {
+    type View = AppearanceSettingsPageView;
+
+    fn search_terms(&self) -> &str {
+        "tab group folder numbered shortcut keyboard alt number skip exclude 分组 文件夹 数字快捷键"
+    }
+
+    fn render(
+        &self,
+        view: &Self::View,
+        appearance: &Appearance,
+        app: &AppContext,
+    ) -> Box<dyn Element> {
+        let tab_settings = TabSettings::as_ref(app);
+
+        render_body_item::<AppearancePageAction>(
+            "Skip grouped tabs in numbered shortcuts".into(),
+            None,
+            LocalOnlyIconState::for_setting(
+                SkipGroupedTabsInNumberedShortcuts::storage_key(),
+                SkipGroupedTabsInNumberedShortcuts::sync_to_cloud(),
+                &mut view.local_only_icon_tooltip_states.borrow_mut(),
+                app,
+            ),
+            ToggleState::Enabled,
+            appearance,
+            appearance
+                .ui_builder()
+                .switch(self.switch_state.clone())
+                .check(*tab_settings.skip_grouped_tabs_in_numbered_shortcuts)
+                .build()
+                .on_click(move |ctx, _, _| {
+                    ctx.dispatch_typed_action(
+                        AppearancePageAction::ToggleSkipGroupedTabsInNumberedShortcuts,
+                    );
+                })
+                .finish(),
+            Some(
+                "When enabled, numbered tab shortcuts only count tabs outside tab groups."
+                    .to_string(),
+            ),
+        )
+    }
 }
 
 impl SettingsWidget for VerticalTabsWidget {
