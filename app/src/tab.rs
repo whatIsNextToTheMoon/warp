@@ -1806,10 +1806,7 @@ impl<'a> TabComponent<'a> {
                 let base_opacity = if is_active || (self.is_in_multi_tab_selection && is_hovered) {
                     60
                 } else if self.is_in_multi_tab_selection {
-                    // Multi-selected (but not hovered): brighter than the resting
-                    // tint. A grouped member sits on the group's color backdrop,
-                    // so it needs a bigger step to read as selected against it;
-                    // at rest it just shows its own color over that backdrop.
+                    // Multi-selected (but not hovered): brighter than the resting tint.
                     if self.grouped_member { 55 } else { 30 }
                 } else if is_hovered {
                     40

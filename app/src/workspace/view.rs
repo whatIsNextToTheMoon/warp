@@ -20420,10 +20420,10 @@ impl Workspace {
         let theme = appearance.theme();
         let is_collapsed = group.collapsed;
 
-        let group_color: Option<ColorU> = group
-            .color
-            .resolve(None)
-            .map(|c| c.to_ansi_color(&theme.terminal_colors().normal).into());
+        let group_color = group.color.resolve(None).map(|c| {
+            let color = c.to_ansi_color(&theme.terminal_colors().normal);
+            Fill::Solid(theme.ansi_fg(color))
+        });
 
         let mouse_states = self
             .horizontal_tab_group_mouse_states
@@ -20433,8 +20433,9 @@ impl Workspace {
             .clone();
 
         let member_range = first_index..first_index + run_len;
-        let any_member_active = !self.current_workspace_state.is_agent_management_view_open
-            && member_range.contains(&self.active_tab_index);
+        let any_member_active = tab_bar_state
+            .active_tab_index
+            .is_some_and(|index| member_range.contains(&index));
 
         let mut row = Flex::row().with_cross_axis_alignment(CrossAxisAlignment::Center);
         // Header fills one slot like a member tab capped at the same 200px as a tab.
@@ -20544,31 +20545,19 @@ impl Workspace {
             );
         }
 
-        // Give the whole group a continuous outline so membership remains clear
-        // even when the group has no custom color or the tab bar is crowded.
+        // Mark the extent of an expanded group without competing with the active tab's fill.
         let mut container = Container::new(row.finish());
-        let mut group_border = Border::all(1.);
-        if let Some(color) = group_color {
-            container = container.with_background(coloru_with_opacity(color, 28));
-            group_border = group_border.with_border_color(coloru_with_opacity(color, 60).into());
-        } else {
-            container = container.with_background(
-                internal_colors::fg_overlay_1(appearance.theme()),
-            );
-            group_border = group_border
-                .with_border_fill(internal_colors::fg_overlay_3(appearance.theme()));
+        if !is_collapsed {
+            let line = group_color
+                .map(|color| color.with_opacity(60))
+                .unwrap_or_else(|| internal_colors::fg_overlay_4(theme));
+            container = container.with_foreground_border(Border::bottom(2.).with_border_fill(line));
         }
-        container = container.with_border(group_border);
+        if group.draggable_state.is_dragging() {
+            container =
+                container.with_background_color(theme.background().into_solid_bias_top_color());
+        }
         let container = container.finish();
-        // While dragging, back the floating chip with an opaque color so it
-        // doesn't render translucently like the resting group background.
-        let container: Box<dyn Element> = if group.draggable_state.is_dragging() {
-            Container::new(container)
-                .with_background_color(theme.background().into_solid_bias_top_color())
-                .finish()
-        } else {
-            container
-        };
 
         // While a pane is being dragged, the whole group is a drop target.
         // Members also carry their own, smaller targets, so the framework's
@@ -20638,8 +20627,8 @@ impl Workspace {
         Shrinkable::new(group_flex, positioned_container).finish()
     }
 
-    /// Header (icon collage + name) for a horizontal tab group. Click
-    /// toggles collapse; double-click renames; right-click opens the menu.
+    /// Header for a horizontal tab group. Click toggles collapse; double-click renames;
+    /// right-click opens the menu.
     #[allow(clippy::too_many_arguments)]
     fn render_horizontal_tab_group_header(
         &self,
@@ -20648,29 +20637,43 @@ impl Workspace {
         member_count: usize,
         any_member_active: bool,
         is_first_in_bar: bool,
-        group_color: Option<ColorU>,
+        group_color: Option<Fill>,
         appearance: &Appearance,
         ctx: &AppContext,
     ) -> Box<dyn Element> {
         let theme = appearance.theme();
         let group_id = group.id;
         let font_family = appearance.ui_font_family();
-        let main_text_color = theme.main_text_color(theme.background());
 
         // When collapsed with an active hidden member, highlight the header
         // so the active state stays visible.
         let is_collapsed = group.collapsed;
         let header_selected = is_collapsed && any_member_active;
-
-        let member_kinds = self.compute_group_member_kinds(group.id, ctx);
+        let text_color = if header_selected {
+            theme.active_ui_text_color()
+        } else {
+            theme.nonactive_ui_text_color()
+        };
+        let icon_color = group_color.unwrap_or(text_color);
+        let group_icon = || {
+            let icon = if is_collapsed {
+                Icon::Folder
+            } else {
+                Icon::ChevronDown
+            };
+            ConstrainedBox::new(icon.to_warpui_icon(icon_color).finish())
+                .with_width(TAB_INDICATOR_HEIGHT)
+                .with_height(TAB_INDICATOR_HEIGHT)
+                .finish()
+        };
 
         let is_being_renamed = self
             .current_workspace_state
             .is_tab_group_being_renamed(group_id);
         let title = group.display_name();
-        let count = || {
+        let count_text = || {
             Text::new_inline(member_count.to_string(), font_family, 11.)
-                .with_color(main_text_color.into())
+                .with_color(icon_color.into())
                 .finish()
         };
         let show_header_pin = FeatureFlag::PinnedTabs.is_enabled() && group.pinned;
@@ -20689,14 +20692,17 @@ impl Workspace {
                 .with_main_axis_alignment(MainAxisAlignment::Center)
                 .with_cross_axis_alignment(CrossAxisAlignment::Center)
                 .with_spacing(6.)
-                .with_child(render_group_member_icon_collage(
-                    &member_kinds,
-                    GROUP_ICON_COLLAGE_SIZE,
-                    appearance,
-                ))
+                .with_child(group_icon())
                 .with_child(Shrinkable::new(1.0, name).finish());
             if is_collapsed {
-                row.add_child(count());
+                row.add_child(
+                    Container::new(count_text())
+                        .with_horizontal_padding(4.)
+                        .with_vertical_padding(1.)
+                        .with_corner_radius(CornerRadius::with_all(Radius::Pixels(8.)))
+                        .with_background(icon_color.with_opacity(15))
+                        .finish(),
+                );
             }
             Container::new(row.finish())
                 .with_padding_left(left_pad)
@@ -20707,7 +20713,7 @@ impl Workspace {
         let with_pin = |inner: Box<dyn Element>| -> Box<dyn Element> {
             let mut stack = Stack::new().with_child(inner);
             stack.add_positioned_child(
-                render_horizontal_group_pin_indicator(appearance),
+                render_horizontal_group_pin_indicator(text_color),
                 OffsetPositioning::offset_from_parent(
                     vec2f(-GROUP_HEADER_PIN_EDGE_GAP, 0.0),
                     ParentOffsetBounds::ParentByPosition,
@@ -20725,13 +20731,9 @@ impl Workspace {
                 .with_main_axis_alignment(MainAxisAlignment::Center)
                 .with_cross_axis_alignment(CrossAxisAlignment::Center)
                 .with_child(if is_collapsed {
-                    count()
+                    count_text()
                 } else {
-                    render_group_member_icon_collage(
-                        &member_kinds,
-                        TAB_INDICATOR_HEIGHT,
-                        appearance,
-                    )
+                    group_icon()
                 })
                 .finish(),
         )
@@ -20754,7 +20756,7 @@ impl Workspace {
                 Text::new_untranslated(title.clone(), font_family, 12.)
                     .soft_wrap(false)
                     .with_clip(ClipConfig::end())
-                    .with_color(main_text_color.into())
+                    .with_color(text_color.into())
                     .finish()
             };
             let count_space = if is_collapsed { 24. } else { 0. };
@@ -20783,22 +20785,9 @@ impl Workspace {
             internal_colors::fg_overlay_3(theme)
         };
         let mut header = Hoverable::new(mouse_states.header.clone(), move |state| {
-            let hovered = state.is_hovered();
-            // Tint the header with the group's color on hover/active (40/60), and
-            // stay transparent at idle so the colored group container shows
-            // through. Fall back to the neutral overlay when the group has no
-            // color.
-            let bg: ElementFill = if let Some(color) = group_color {
-                if header_selected {
-                    coloru_with_opacity(color, 60).into()
-                } else if hovered {
-                    coloru_with_opacity(color, 40).into()
-                } else {
-                    ElementFill::None
-                }
-            } else if header_selected {
+            let bg = if header_selected {
                 header_active_bg.into()
-            } else if hovered {
+            } else if state.is_hovered() {
                 header_hover_bg.into()
             } else {
                 ElementFill::None
@@ -29887,9 +29876,6 @@ fn should_reserve_traffic_light_space_in_tab_bar(side: TrafficLightSide) -> bool
     side == TrafficLightSide::Right
 }
 
-/// Total width/height of the collage area in the group header.
-const GROUP_ICON_COLLAGE_SIZE: f32 = 22.0;
-
 /// Gap between the pin overlay and the header's right edge.
 const GROUP_HEADER_PIN_EDGE_GAP: f32 = 8.0;
 
@@ -29897,18 +29883,11 @@ const GROUP_HEADER_PIN_EDGE_GAP: f32 = 8.0;
 const GROUP_HEADER_PIN_PADDING: f32 = GROUP_HEADER_PIN_EDGE_GAP + TAB_PIN_INDICATOR_ICON_SIZE;
 
 /// The diagonal pin indicator overlaid on a pinned group's header.
-/// trailing the members of an expanded group, or to the right of the name on a
-/// collapsed group's header.
-fn render_horizontal_group_pin_indicator(appearance: &Appearance) -> Box<dyn Element> {
-    let theme = appearance.theme();
-    ConstrainedBox::new(
-        Icon::PinFilledDiagonal
-            .to_warpui_icon(theme.main_text_color(theme.background()))
-            .finish(),
-    )
-    .with_width(TAB_PIN_INDICATOR_ICON_SIZE)
-    .with_height(TAB_PIN_INDICATOR_ICON_SIZE)
-    .finish()
+fn render_horizontal_group_pin_indicator(color: Fill) -> Box<dyn Element> {
+    ConstrainedBox::new(Icon::PinFilledDiagonal.to_warpui_icon(color).finish())
+        .with_width(TAB_PIN_INDICATOR_ICON_SIZE)
+        .with_height(TAB_PIN_INDICATOR_ICON_SIZE)
+        .finish()
 }
 
 /// Renders the icon block for a tab-group header from 0-4 deduped pane kinds.
@@ -30014,7 +29993,7 @@ fn render_group_member_icon_collage(
 
 /// Dedupes pane kinds by `SummaryPaneKind` equality, ordered by
 /// `creation_order_id`, and takes the first `max_count`. Shared between
-/// the vertical-tabs Summary icon pair and the horizontal tab-group collage
+/// the vertical-tabs Summary icon pair and the collapsed group's collage
 /// so both views select icons consistently for the same panes.
 fn select_unique_pane_kinds(
     pane_kinds: impl IntoIterator<Item = (EntityId, SummaryPaneKind)>,
