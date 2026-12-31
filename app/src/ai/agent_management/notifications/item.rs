@@ -11,7 +11,7 @@ use crate::terminal::CLIAgent;
 pub struct NotificationId(Uuid);
 
 impl NotificationId {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self(Uuid::new_v4())
     }
 }

@@ -107,22 +107,64 @@ pub(crate) fn render_notification_item_content(
             appearance,
         )
     } else {
-        render_simple_text_column(
-            item,
-            artifact_buttons,
-            context,
+        let timestamp = (context == NotificationRenderContext::Mailbox)
+            .then(|| render_timestamp_with_dot(item, appearance));
+        let mut column = render_simple_text_column(
+            &item.title,
+            &item.message,
+            timestamp,
             message_expanded,
             on_expand_click,
-            extra_content,
             appearance,
-        )
+        );
+        append_trailing_content(&mut column, artifact_buttons, extra_content);
+        column.finish()
     };
 
+    render_notification_row(
+        render_agent_avatar(item.agent, item.category, theme),
+        text_column,
+    )
+}
+
+pub(super) fn render_terminal_notification_content(
+    title: &str,
+    body: &str,
+    message_expanded: bool,
+    on_expand_click: OnExpandClick,
+    appearance: &Appearance,
+) -> Box<dyn Element> {
+    let theme = appearance.theme();
+    let avatar = render_icon_with_status(
+        IconWithStatusVariant::Neutral {
+            icon: Icon::Terminal,
+            icon_color: theme.main_text_color(theme.surface_2()),
+        },
+        NOTIFICATION_AVATAR_SIZE,
+        0.,
+        theme,
+        theme.surface_2(),
+    );
+    let column = render_simple_text_column(
+        title,
+        body,
+        None,
+        message_expanded,
+        on_expand_click,
+        appearance,
+    );
+    render_notification_row(avatar, column.finish())
+}
+
+fn render_notification_row(
+    avatar: Box<dyn Element>,
+    text_column: Box<dyn Element>,
+) -> Box<dyn Element> {
     Flex::row()
         .with_cross_axis_alignment(CrossAxisAlignment::Start)
         .with_main_axis_size(MainAxisSize::Max)
         .with_child(
-            Container::new(render_agent_avatar(item.agent, item.category, theme))
+            Container::new(avatar)
                 .with_margin_right(8.)
                 .with_margin_top(2.)
                 .finish(),
@@ -179,27 +221,25 @@ fn render_rich_text_column(
     content.finish()
 }
 
-/// Simple layout: title (+ optional chevron) | timestamp row + message + artifact buttons.
 fn render_simple_text_column(
-    item: &NotificationItem,
-    artifact_buttons: Option<&ViewHandle<ArtifactButtonsRow>>,
-    context: NotificationRenderContext,
+    title: &str,
+    message: &str,
+    timestamp: Option<Box<dyn Element>>,
     message_expanded: bool,
     on_expand_click: OnExpandClick,
-    extra_content: Option<Box<dyn Element>>,
     appearance: &Appearance,
-) -> Box<dyn Element> {
+) -> Flex {
     let theme = appearance.theme();
-    let is_truncated = content_is_truncated(&item.title, &item.message);
-    let title_text = render_clamped_title(&item.title, message_expanded, appearance);
+    let is_truncated = content_is_truncated(title, message);
+    let title_text = render_clamped_title(title, message_expanded, appearance);
 
-    let title_row: Box<dyn Element> = if context == NotificationRenderContext::Mailbox {
+    let title_row: Box<dyn Element> = if let Some(timestamp) = timestamp {
         Flex::row()
             .with_cross_axis_alignment(CrossAxisAlignment::Center)
             .with_main_axis_alignment(MainAxisAlignment::SpaceBetween)
             .with_main_axis_size(MainAxisSize::Max)
             .with_child(Shrinkable::new(1.0, title_text).finish())
-            .with_child(render_timestamp_with_dot(item, appearance))
+            .with_child(timestamp)
             .finish()
     } else if is_truncated || message_expanded {
         let chevron = render_expand_chevron(message_expanded, on_expand_click, theme);
@@ -214,15 +254,12 @@ fn render_simple_text_column(
         title_text
     };
 
-    let message = render_message_text(&item.message, message_expanded, appearance);
+    let message = render_message_text(message, message_expanded, appearance);
 
-    let mut content = Flex::column()
+    Flex::column()
         .with_cross_axis_alignment(CrossAxisAlignment::Stretch)
         .with_child(title_row)
-        .with_child(Container::new(message).with_margin_top(2.).finish());
-
-    append_trailing_content(&mut content, artifact_buttons, extra_content);
-    content.finish()
+        .with_child(Container::new(message).with_margin_top(2.).finish())
 }
 
 /// Appends artifact buttons and extra content to a text column.

@@ -70,7 +70,6 @@ use crate::terminal::shared_session::role_change_modal::RoleChangeOpenSource;
 use crate::terminal::shared_session::{SharedSessionStatus, join_link};
 use crate::terminal::view::Event;
 use crate::terminal::{TerminalManager, TerminalView};
-use crate::view_components::ToastFlavor;
 use crate::workspace::sync_inputs::SyncedInputState;
 use crate::workspace::{PaneViewLocator, WorkspaceRegistry};
 #[cfg(not(target_family = "wasm"))]
@@ -1109,15 +1108,10 @@ fn handle_terminal_view_event(
                 })
             }
             Event::PluggableNotification { title, body } => {
-                let message = if let Some(t) = title {
-                    format!("{t}: {body}")
-                } else {
-                    body.clone()
-                };
-                ctx.emit(pane_group::Event::ShowToast {
-                    message,
-                    flavor: ToastFlavor::Default,
-                    pane_id: Some(pane_id),
+                ctx.emit(pane_group::Event::TerminalNotification {
+                    title: title.clone(),
+                    body: body.clone(),
+                    pane_id,
                 })
             }
             Event::AppStateChanged => {

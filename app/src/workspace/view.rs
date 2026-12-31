@@ -1208,7 +1208,7 @@ pub struct Workspace {
     working_directories_model: ModelHandle<pane_group::WorkingDirectoriesModel>,
     agent_management_view: ViewHandle<AgentManagementView>,
     notification_mailbox_view: Option<ViewHandle<NotificationMailboxView>>,
-    notification_toast_stack: Option<ViewHandle<AgentNotificationToastStack>>,
+    notification_toast_stack: ViewHandle<AgentNotificationToastStack>,
     lightbox_view: Option<ViewHandle<LightboxView>>,
     hoa_onboarding_flow: Option<ViewHandle<HoaOnboardingFlow>>,
     /// Pinned position for the vertical tabs callout so it doesn't move when
@@ -3209,9 +3209,8 @@ impl Workspace {
                     me.current_workspace_state.is_notification_mailbox_open = false;
                     me.tab_bar_pinned_by_popup = false;
                     me.sync_window_button_visibility(ctx);
-                    if let Some(stack) = &me.notification_toast_stack {
-                        stack.update(ctx, |stack, ctx| stack.set_mailbox_open(false, ctx));
-                    }
+                    me.notification_toast_stack
+                        .update(ctx, |stack, ctx| stack.set_mailbox_open(false, ctx));
                     me.handle_action(
                         &WorkspaceAction::FocusTerminalViewInWorkspace {
                             terminal_view_id: *terminal_view_id,
@@ -3224,9 +3223,8 @@ impl Workspace {
                     me.current_workspace_state.is_notification_mailbox_open = false;
                     me.tab_bar_pinned_by_popup = false;
                     me.sync_window_button_visibility(ctx);
-                    if let Some(stack) = &me.notification_toast_stack {
-                        stack.update(ctx, |stack, ctx| stack.set_mailbox_open(false, ctx));
-                    }
+                    me.notification_toast_stack
+                        .update(ctx, |stack, ctx| stack.set_mailbox_open(false, ctx));
                     me.focus_active_tab(ctx);
                     ctx.notify();
                 }
@@ -3236,11 +3234,7 @@ impl Workspace {
             None
         };
 
-        let notification_toast_stack = if FeatureFlag::HOANotifications.is_enabled() {
-            Some(ctx.add_typed_action_view(AgentNotificationToastStack::new))
-        } else {
-            None
-        };
+        let notification_toast_stack = ctx.add_typed_action_view(AgentNotificationToastStack::new);
 
         let ai_assistant_panel =
             Self::build_ai_assistant_panel_view(ctx, server_api.clone(), ai_client.clone());
@@ -3437,6 +3431,8 @@ impl Workspace {
                 // When agent notifications are turned off, close the mailbox if it's open.
                 if !*AISettings::as_ref(ctx).show_agent_notifications {
                     me.current_workspace_state.is_notification_mailbox_open = false;
+                    me.notification_toast_stack
+                        .update(ctx, |stack, ctx| stack.set_mailbox_open(false, ctx));
                 }
                 ctx.notify();
             }
@@ -17449,6 +17445,19 @@ impl Workspace {
                     pane_group.close_pane(local_pane_id.into(), ctx);
                 });
             }
+            pane_group::Event::TerminalNotification {
+                title,
+                body,
+                pane_id,
+            } => {
+                let locator = PaneViewLocator {
+                    pane_group_id: pane_group.id(),
+                    pane_id: *pane_id,
+                };
+                self.notification_toast_stack.update(ctx, |stack, ctx| {
+                    stack.add_terminal_notification(title.clone(), body.clone(), locator, ctx);
+                });
+            }
             pane_group::Event::ShowToast {
                 message,
                 flavor,
@@ -25255,9 +25264,8 @@ impl TypedActionView for Workspace {
                 {
                     let opening = !self.current_workspace_state.is_notification_mailbox_open;
                     self.current_workspace_state.is_notification_mailbox_open = opening;
-                    if let Some(stack) = &self.notification_toast_stack {
-                        stack.update(ctx, |stack, ctx| stack.set_mailbox_open(opening, ctx));
-                    }
+                    self.notification_toast_stack
+                        .update(ctx, |stack, ctx| stack.set_mailbox_open(opening, ctx));
                     if opening {
                         if self.tab_bar_mode(ctx).has_tab_bar() {
                             self.tab_bar_pinned_by_popup = true;
@@ -28294,45 +28302,46 @@ impl View for Workspace {
             self.global_toast_positioning(),
         );
 
-        // Render agent toast stack (for agent-related notifications) if popup is not open
-        if FeatureFlag::HOANotifications.is_enabled()
-            && *AISettings::as_ref(app).show_agent_notifications
-        {
-            if !self.current_workspace_state.is_notification_mailbox_open
-                && let Some(stack_view) = &self.notification_toast_stack
-            {
-                let mailbox_on_left = Self::is_mailbox_on_left(
-                    &TabSettings::as_ref(app).header_toolbar_chip_selection,
-                );
-                let (anchor, child_anchor, offset_x) = if mailbox_on_left {
-                    (
-                        PositionedElementAnchor::BottomLeft,
-                        ChildAnchor::TopLeft,
-                        WORKSPACE_PADDING,
-                    )
-                } else {
-                    (
-                        PositionedElementAnchor::BottomRight,
-                        ChildAnchor::TopRight,
-                        -WORKSPACE_PADDING,
-                    )
-                };
-                stack.add_positioned_overlay_child(
-                    ChildView::new(stack_view).finish(),
-                    OffsetPositioning::offset_from_save_position_element(
-                        TAB_BAR_POSITION_ID,
-                        vec2f(offset_x, 4.),
-                        PositionedElementOffsetBounds::WindowByPosition,
-                        anchor,
-                        child_anchor,
-                    ),
-                );
-            }
-        } else if !self.current_workspace_state.is_agent_management_popup_open {
+        let cards = ChildView::new(&self.notification_toast_stack).finish();
+        let mailbox_enabled = FeatureFlag::HOANotifications.is_enabled()
+            && *AISettings::as_ref(app).show_agent_notifications;
+        if mailbox_enabled && tab_bar_mode.has_tab_bar() {
+            // Terminal cards aren't in the mailbox. Keep them visible on the opposite side when open.
+            let mailbox_on_left =
+                Self::is_mailbox_on_left(&TabSettings::as_ref(app).header_toolbar_chip_selection);
+            let cards_on_left =
+                mailbox_on_left != self.current_workspace_state.is_notification_mailbox_open;
+            let (anchor, child_anchor, offset_x) = if cards_on_left {
+                (
+                    PositionedElementAnchor::BottomLeft,
+                    ChildAnchor::TopLeft,
+                    WORKSPACE_PADDING,
+                )
+            } else {
+                (
+                    PositionedElementAnchor::BottomRight,
+                    ChildAnchor::TopRight,
+                    -WORKSPACE_PADDING,
+                )
+            };
             stack.add_positioned_overlay_child(
-                ChildView::new(&self.agent_toast_stack).finish(),
-                self.agent_toast_positioning(),
+                cards,
+                OffsetPositioning::offset_from_save_position_element(
+                    TAB_BAR_POSITION_ID,
+                    vec2f(offset_x, 4.),
+                    PositionedElementOffsetBounds::WindowByPosition,
+                    anchor,
+                    child_anchor,
+                ),
             );
+        } else {
+            let mut column = Flex::column()
+                .with_cross_axis_alignment(CrossAxisAlignment::End)
+                .with_child(cards);
+            if !mailbox_enabled && !self.current_workspace_state.is_agent_management_popup_open {
+                column.add_child(ChildView::new(&self.agent_toast_stack).finish());
+            }
+            stack.add_positioned_overlay_child(column.finish(), self.agent_toast_positioning());
         }
 
         // Feature-intro popover: a non-blocking bottom-right card anchored just above

@@ -672,6 +672,11 @@ pub enum Event {
         remote_pane_id: TerminalPaneId,
         upload_id: FileUploadId,
     },
+    TerminalNotification {
+        title: Option<String>,
+        body: String,
+        pane_id: PaneId,
+    },
     ShowToast {
         message: String,
         flavor: ToastFlavor,

@@ -4,6 +4,7 @@ use pathfinder_geometry::vector::vec2f;
 use warp_core::ui::appearance::Appearance;
 use warp_core::ui::color::blend::Blend;
 use warp_core::ui::theme::color::internal_colors;
+use warp_features::FeatureFlag;
 use warpui::r#async::{SpawnedFutureHandle, Timer};
 use warpui::elements::{
     Border, ChildAnchor, ConstrainedBox, Container, CornerRadius, CrossAxisAlignment,
@@ -17,19 +18,32 @@ use warpui::ui_components::components::{Coords, UiComponent, UiComponentStyles};
 use warpui::ui_components::keyboard_shortcut::KeyboardShortcut;
 use warpui::{AppContext, Entity, SingletonEntity, TypedActionView, View, ViewContext, ViewHandle};
 
+use crate::ai::agent_management::notifications::NotificationId;
 use crate::ai::agent_management::notifications::item_rendering::{
     NotificationRenderContext, OnExpandClick, create_notification_artifact_buttons_view,
     handle_notification_artifact_buttons_event, render_notification_item_content,
+    render_terminal_notification_content,
 };
-use crate::ai::agent_management::notifications::{NotificationId, NotificationItem};
 use crate::ai::agent_management::{AgentManagementEvent, AgentNotificationsModel};
 use crate::ai::artifacts::{Artifact, ArtifactButtonsRow, ArtifactButtonsRowEvent};
+use crate::settings::AISettings;
 use crate::terminal::session_settings::SessionSettings;
 use crate::util::bindings::keybinding_name_to_keystroke;
-use crate::workspace::WorkspaceAction;
 use crate::workspace::view::JUMP_TO_LATEST_TOAST_BINDING_NAME;
+use crate::workspace::{PaneViewLocator, WorkspaceAction};
 
 const CLOSE_BUTTON_SIZE: f32 = 20.;
+
+enum ToastSource {
+    Mailbox {
+        artifact_buttons_view: Option<ViewHandle<ArtifactButtonsRow>>,
+    },
+    Terminal {
+        title: String,
+        body: String,
+        locator: PaneViewLocator,
+    },
+}
 
 /// Tracks the state of a single visible toast in the stack
 /// (its auto-dismiss timer, hover state, and close button).
@@ -39,7 +53,7 @@ struct NotificationToastItem {
     mouse_state: MouseStateHandle,
     close_button_mouse_state: MouseStateHandle,
     close_button_hover_state: MouseStateHandle,
-    artifact_buttons_view: Option<ViewHandle<ArtifactButtonsRow>>,
+    source: ToastSource,
     message_expanded: bool,
 }
 
@@ -81,23 +95,36 @@ impl AgentNotificationToastStack {
         }
     }
 
-    /// Updates the mailbox-open state. When opening, all visible toasts are dismissed
-    /// (the mailbox already shows the same notifications).
     pub fn set_mailbox_open(&mut self, open: bool, ctx: &mut ViewContext<Self>) {
         self.mailbox_is_open = open;
-        if open {
-            self.dismiss_all(ctx);
-        }
+        self.remove_dismissed_toasts(ctx);
     }
 
-    /// Dismiss all visible toasts (called when the mailbox opens).
-    fn dismiss_all(&mut self, ctx: &mut ViewContext<Self>) {
-        for entry in self.toasts.drain(..) {
-            if let Some(handle) = entry.abort_handle {
-                handle.abort();
-            }
-        }
-        ctx.notify();
+    fn show_mailbox_toasts(&self, app: &AppContext) -> bool {
+        FeatureFlag::HOANotifications.is_enabled()
+            && *AISettings::as_ref(app).show_agent_notifications
+            && !self.mailbox_is_open
+    }
+
+    pub(crate) fn add_terminal_notification(
+        &mut self,
+        title: Option<String>,
+        body: String,
+        locator: PaneViewLocator,
+        ctx: &mut ViewContext<Self>,
+    ) {
+        let title = title
+            .filter(|title| !title.trim().is_empty())
+            .unwrap_or_else(|| crate::i18n::ui_str("Terminal"));
+        self.push_toast(
+            NotificationId::new(),
+            ToastSource::Terminal {
+                title,
+                body,
+                locator,
+            },
+            ctx,
+        );
     }
 
     fn on_notification_added(&mut self, id: NotificationId, ctx: &mut ViewContext<Self>) {
@@ -107,9 +134,7 @@ impl AgentNotificationToastStack {
             return;
         }
 
-        // Don't show toasts when the notification mailbox is already open.
-        // (dismiss_all is called on open, so any new arrival would be immediately visible in the mailbox.)
-        if self.mailbox_is_open {
+        if !self.show_mailbox_toasts(ctx) {
             return;
         }
 
@@ -134,14 +159,23 @@ impl AgentNotificationToastStack {
 
         let artifact_buttons_view =
             Self::create_artifact_buttons_view_from_artifacts(&artifacts, ctx);
+        self.push_toast(
+            id,
+            ToastSource::Mailbox {
+                artifact_buttons_view,
+            },
+            ctx,
+        );
+    }
 
+    fn push_toast(&mut self, id: NotificationId, source: ToastSource, ctx: &mut ViewContext<Self>) {
         self.toasts.push(NotificationToastItem {
             notification_id: id,
             abort_handle: None,
             mouse_state: MouseStateHandle::default(),
             close_button_mouse_state: MouseStateHandle::default(),
             close_button_hover_state: MouseStateHandle::default(),
-            artifact_buttons_view,
+            source,
             message_expanded: false,
         });
         self.start_dismissal_timeout(id, ctx);
@@ -157,14 +191,18 @@ impl AgentNotificationToastStack {
         ctx.notify();
     }
 
-    /// Removes toasts for notifications that no longer exist in the model or have been read.
     fn remove_dismissed_toasts(&mut self, ctx: &mut ViewContext<Self>) {
+        let show_mailbox_toasts = self.show_mailbox_toasts(ctx);
         let notifications = AgentNotificationsModel::as_ref(ctx).notifications();
         let before = self.toasts.len();
         self.toasts.retain(|entry| {
-            let should_remove = notifications
-                .get_by_id(entry.notification_id)
-                .is_none_or(|item| item.is_read);
+            if matches!(entry.source, ToastSource::Terminal { .. }) {
+                return true;
+            }
+            let should_remove = !show_mailbox_toasts
+                || notifications
+                    .get_by_id(entry.notification_id)
+                    .is_none_or(|item| item.is_read);
             if should_remove {
                 if let Some(handle) = &entry.abort_handle {
                     handle.abort();
@@ -244,6 +282,18 @@ impl TypedActionView for AgentNotificationToastStack {
                 self.start_dismissal_timeout(*id, ctx);
             }
             AgentNotificationToastAction::Click(id) => {
+                if let Some(NotificationToastItem {
+                    source: ToastSource::Terminal { locator, .. },
+                    ..
+                }) = self
+                    .toasts
+                    .iter()
+                    .find(|entry| entry.notification_id == *id)
+                {
+                    ctx.dispatch_typed_action(&WorkspaceAction::FocusPane(*locator));
+                    self.dismiss_toast_by_id(id, ctx);
+                    return;
+                }
                 let terminal_view_id = AgentNotificationsModel::as_ref(ctx)
                     .notifications()
                     .get_by_id(*id)
@@ -282,26 +332,43 @@ impl View for AgentNotificationToastStack {
     fn render(&self, app: &AppContext) -> Box<dyn Element> {
         let appearance = Appearance::as_ref(app);
         let notifications = AgentNotificationsModel::as_ref(app).notifications();
-        let keystroke = keybinding_name_to_keystroke(JUMP_TO_LATEST_TOAST_BINDING_NAME, app);
+        let mut keystroke = keybinding_name_to_keystroke(JUMP_TO_LATEST_TOAST_BINDING_NAME, app);
 
         let mut column = Flex::column().with_cross_axis_alignment(CrossAxisAlignment::End);
 
-        for (i, entry) in self.toasts.iter().rev().enumerate() {
-            let Some(item) = notifications.get_by_id(entry.notification_id) else {
-                continue;
+        for entry in self.toasts.iter().rev() {
+            let id = entry.notification_id;
+            let on_expand: OnExpandClick = Box::new(move |ctx| {
+                ctx.dispatch_typed_action(AgentNotificationToastAction::ToggleMessageExpanded(id));
+            });
+            let content = match &entry.source {
+                ToastSource::Mailbox {
+                    artifact_buttons_view,
+                } => {
+                    let Some(item) = notifications.get_by_id(id) else {
+                        continue;
+                    };
+                    render_notification_item_content(
+                        item,
+                        artifact_buttons_view.as_ref(),
+                        NotificationRenderContext::Toast,
+                        entry.message_expanded,
+                        on_expand,
+                        keystroke
+                            .take()
+                            .map(|ks| render_keybinding_hint(ks, appearance)),
+                        appearance,
+                    )
+                }
+                ToastSource::Terminal { title, body, .. } => render_terminal_notification_content(
+                    title,
+                    body,
+                    entry.message_expanded,
+                    on_expand,
+                    appearance,
+                ),
             };
-            let is_newest = i == 0;
-            let toast = render_toast(
-                item,
-                entry.notification_id,
-                entry.mouse_state.clone(),
-                entry.close_button_mouse_state.clone(),
-                entry.close_button_hover_state.clone(),
-                entry.artifact_buttons_view.as_ref(),
-                entry.message_expanded,
-                is_newest.then(|| keystroke.clone()).flatten(),
-                appearance,
-            );
+            let toast = render_toast(entry, content, appearance);
             column.add_child(Container::new(toast).with_margin_bottom(4.).finish());
         }
 
@@ -354,33 +421,15 @@ fn render_close_button(
     .finish()
 }
 
-#[allow(clippy::too_many_arguments)]
 fn render_toast(
-    item: &NotificationItem,
-    id: NotificationId,
-    mouse_state: MouseStateHandle,
-    close_button_mouse_state: MouseStateHandle,
-    close_button_hover_state: MouseStateHandle,
-    artifact_buttons: Option<&ViewHandle<ArtifactButtonsRow>>,
-    message_expanded: bool,
-    keystroke: Option<Keystroke>,
+    entry: &NotificationToastItem,
+    content: Box<dyn Element>,
     appearance: &Appearance,
 ) -> Box<dyn Element> {
     let theme = appearance.theme();
-    let on_expand: OnExpandClick = Box::new(move |ctx: &mut warpui::EventContext| {
-        ctx.dispatch_typed_action(AgentNotificationToastAction::ToggleMessageExpanded(id));
-    });
-    let keybinding_hint = keystroke.map(|ks| render_keybinding_hint(ks, appearance));
-
-    let content = render_notification_item_content(
-        item,
-        artifact_buttons,
-        NotificationRenderContext::Toast,
-        message_expanded,
-        on_expand,
-        keybinding_hint,
-        appearance,
-    );
+    let id = entry.notification_id;
+    let close_button_mouse_state = entry.close_button_mouse_state.clone();
+    let close_button_hover_state = entry.close_button_hover_state.clone();
 
     let inner_column = Flex::column()
         .with_cross_axis_alignment(CrossAxisAlignment::Stretch)
@@ -389,7 +438,7 @@ fn render_toast(
     let position_id = toast_position_id(id);
 
     EventHandler::new(
-        Hoverable::new(mouse_state, move |state| {
+        Hoverable::new(entry.mouse_state.clone(), move |state| {
             let bg = if state.is_hovered() {
                 theme
                     .surface_2()
