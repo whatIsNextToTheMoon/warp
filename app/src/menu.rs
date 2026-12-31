@@ -666,9 +666,9 @@ impl<A: Action + Clone> MenuItemFields<A> {
 
     pub fn toggle_pane_action(is_maximized: bool) -> Self {
         Self::new(if is_maximized {
-            "Minimize pane"
+            crate::i18n::ui_str("Minimize pane")
         } else {
-            "Maximize pane"
+            crate::i18n::ui_str("Maximize pane")
         })
     }
 
